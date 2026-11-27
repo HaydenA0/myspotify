@@ -1,0 +1,37 @@
+@import "@fontsource-variable/figtree";
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Scrollable, but with no visible scrollbar. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+
+/* Frosted-glass popups (menus, toasts). Set --accent on the popup (e.g. the
+   album cover's color) to tint it; without it they're neutral. */
+@utility glass {
+  color: white;
+  background: color-mix(in srgb, var(--accent, #808080) 24%, rgb(14 14 14 / 0.7));
+  backdrop-filter: blur(24px) saturate(1.5);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent, #ffffff) 40%, rgb(255 255 255 / 0.1)),
+    0 20px 40px -12px rgb(0 0 0 / 0.7);
+}
+
+/* Highlight for an item inside a glass popup. */
+@utility glass-hover {
+  &:hover,
+  &[aria-expanded='true'] {
+    background: color-mix(in srgb, var(--accent, #ffffff) 32%, rgb(255 255 255 / 0.06));
+  }
+}
