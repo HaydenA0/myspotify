@@ -4,6 +4,7 @@ import { AuthError, describeError, logout } from '../auth'
 import ArtistLink from '../components/ArtistLink'
 import { openFullPlayer } from '../lib/events'
 import { songState } from '../lib/songLink'
+import { playingPath, runPlayingName } from '../lib/run'
 import { displayTitle } from '../lib/title'
 import { hasMixTag } from '../lib/locks'
 import { currentPosition, useNowPlaying } from '../lib/player'
@@ -210,7 +211,12 @@ function NowPlayingCard() {
         <div className="flex items-baseline gap-3">
           <p className="min-w-0 truncate text-3xl font-bold tracking-tight sm:text-4xl">
             {track.album.id ? (
-              <Link to={`/album/${track.album.id}`} state={songState(track.uri)} viewTransition className="transition hover:underline underline-offset-4">
+              <Link
+                to={track.album.catalogue ? `/catalogue/${track.album.catalogue}` : `/album/${track.album.id}`}
+                state={songState(track.uri)}
+                viewTransition
+                className="transition hover:underline underline-offset-4"
+              >
                 {title}
               </Link>
             ) : (
@@ -237,11 +243,11 @@ function NowPlayingCard() {
             </span>
           ))}
         </p>
-        {contextName && (
+        {(runPlayingName(context, track.uri) ?? contextName) && (
           <p className="mt-1 truncate text-sm text-white/45">
             Playing from{' '}
-            <Link to={`/${kind}/${contextId}`} state={songState(track.uri)} viewTransition className="text-white/70 transition hover:text-white hover:underline underline-offset-4">
-              {contextName}
+            <Link to={playingPath(context, track.uri) ?? `/${kind}/${contextId}`} state={songState(track.uri)} viewTransition className="text-white/70 transition hover:text-white hover:underline underline-offset-4">
+              {runPlayingName(context, track.uri) ?? contextName}
             </Link>
           </p>
         )}

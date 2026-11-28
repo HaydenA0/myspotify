@@ -3,10 +3,12 @@ import { createBrowserRouter, Navigate, Outlet, RouterProvider } from 'react-rou
 import { isLoggedIn } from './auth'
 import AccountCorner from './components/AccountCorner'
 import Bucket from './components/Bucket'
+import CataloguesKey from './components/CataloguesKey'
 import GlobalSearch from './components/GlobalSearch'
 import NowPlaying from './components/NowPlaying'
 import OfflineBadge from './components/OfflineBadge'
 import RefreshButton from './components/RefreshButton'
+import RunResume from './components/RunResume'
 import Shortcuts from './components/Shortcuts'
 import Tabs from './components/Tabs'
 import Toaster from './components/Toaster'
@@ -14,6 +16,8 @@ import WindowChrome from './components/WindowChrome'
 import AlbumPage from './pages/AlbumPage'
 import ArtistPage from './pages/ArtistPage'
 import Callback from './pages/Callback'
+import CataloguePage from './pages/CataloguePage'
+import CataloguesPage from './pages/CataloguesPage'
 import Home from './pages/Home'
 import Login from './pages/Login'
 import PlaylistPage from './pages/PlaylistPage'
@@ -38,8 +42,10 @@ function Root() {
       <GlobalSearch />
       <Bucket />
       <NowPlaying />
+      <RunResume />
       <Toaster />
       <Shortcuts />
+      <CataloguesKey />
       <Tabs />
       <WindowChrome />
       <OfflineBadge />
@@ -59,6 +65,8 @@ const router = createBrowserRouter([
       { path: '/', element: <RequireAuth><Home /></RequireAuth> },
       { path: '/playlist/:id', element: <RequireAuth><PlaylistPage /></RequireAuth> },
       { path: '/album/:id', element: <RequireAuth><AlbumPage /></RequireAuth> },
+      { path: '/catalogue/:id', element: <RequireAuth><CataloguePage /></RequireAuth> },
+      { path: '/catalogues', element: <RequireAuth><CataloguesPage /></RequireAuth> },
       { path: '/artist/:id', element: <RequireAuth><ArtistPage /></RequireAuth> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],

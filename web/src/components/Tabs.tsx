@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { closeTab, connect, cycleTab, goBack, openTab, switchTab, useTabs, visited } from '../lib/tabs'
 
-const TAB_PAGE = /^\/(album|playlist|artist)\/[^/]+$/
+const TAB_PAGE = /^\/(album|playlist|artist|catalogue)\/[^/]+$/
 
 // The tabs as dots in the top-left corner (the open one glowing), plus their
 // keys: Alt+Tab / Alt+Shift+Tab to switch, Alt+\ to close. Right-clicking a

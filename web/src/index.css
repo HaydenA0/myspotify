@@ -13,9 +13,16 @@
   }
 }
 
-/* No page scrollbar anywhere (scrolling still works). */
+/* No page scrollbar anywhere (scrolling still works). Black underneath
+   everything, so the room left for the player bar (and overscroll) never
+   shows the browser's own grey. */
 html {
   scrollbar-width: none;
+  background: black;
+  color-scheme: dark;
+}
+body {
+  background: black;
 }
 html::-webkit-scrollbar {
   display: none;

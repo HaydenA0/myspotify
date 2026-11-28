@@ -1,4 +1,5 @@
 import { invalidate, SpotifyApiError, spotifyApi, spotifyCommand, spotifyLive, spotifyWrite } from './auth'
+import { isCatalogueDescription, isRunDescription } from './lib/catalogueTag'
 import type { SyncOp } from './lib/playlistSync'
 
 export type Image = { url: string; width: number | null; height: number | null }
@@ -41,6 +42,7 @@ export type Album = {
   external_ids?: { upc?: string }
   label?: string
   copyrights?: { text: string; type: 'C' | 'P' }[]
+  release_date?: string // "2020-03-20", or just "2020"
 }
 
 // Spotify's 2026 API update renamed a playlist entry's `track` to `item`.
@@ -66,7 +68,13 @@ async function getAllPages<T>(path: string): Promise<T[]> {
 // Only playlists the user created: drops followed playlists and Spotify-made
 // ones (Blends, Daylist, mixes). Liked Songs and Your Episodes aren't playlists
 // in the API, so they never appear here.
+// Catalogues (lib/catalogues) are left out, the app shows them as albums;
+// so is the run's playlist (lib/run), which is never shown as itself.
 export async function getMyPlaylists(userId: string) {
+  return (await getAllMyPlaylists(userId)).filter((p) => !isCatalogueDescription(p.description) && !isRunDescription(p.description))
+}
+
+export async function getAllMyPlaylists(userId: string) {
   const playlists = await getAllPages<Playlist | null>('/me/playlists?limit=50')
   return playlists.filter((p): p is Playlist => p?.owner?.id === userId)
 }
@@ -159,6 +167,13 @@ export async function applyPlaylistOps(playlistId: string, ops: SyncOp[]) {
       }
     }
   }
+}
+
+// Replaces all of a playlist's songs (the first 100 in one write, the rest added after).
+export async function replacePlaylistSongs(playlistId: string, uris: string[]) {
+  const [first = [], ...rest] = chunks(uris.filter((uri) => uri.startsWith('spotify:track:')))
+  await writePlaylistSongs(playlistId, 'PUT', { uris: first })
+  for (const batch of rest) await writePlaylistSongs(playlistId, 'POST', { uris: batch })
 }
 
 // Appends songs to the bottom of a playlist. Local files can't be added

@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { songState } from '../lib/songLink'
+import { SEARCH_TRACK, songState } from '../lib/songLink'
 import { isShortSpotifyLink, openSpotifyLink, parseSpotifyLink } from '../lib/spotifyLink'
 import { toast } from '../lib/toast'
 import { useLocation, useNavigate } from 'react-router'
 import { describeError, isLoggedIn } from '../auth'
-import { searchSpotify, type SearchResults } from '../spotify'
+import { searchSpotify, type SearchResults, type Track } from '../spotify'
+import { withoutFeatures } from '../lib/title'
 
-type Item = { key: string; to: string; uri?: string; kind: string; name: string; sub: string; image?: string; round?: boolean }
+type Item = { key: string; to: string; uri?: string; track?: Track; kind: string; name: string; sub: string; image?: string; round?: boolean }
 
 // Spotify search, opened with "/" from anywhere: a bar at the top with a
 // preview of the best matches. Arrow keys + Enter, or click, to open one.
@@ -20,6 +21,8 @@ export default function GlobalSearch() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [active, setActive] = useState(0)
+  // Dragging a song out to a playlist/catalogue: the page shows through and takes the drop.
+  const [dragging, setDragging] = useState(false)
   const enabled = isLoggedIn() && !['/login', '/callback'].includes(location.pathname)
 
   // "/" opens it, unless you're typing somewhere.
@@ -125,13 +128,15 @@ export default function GlobalSearch() {
   return createPortal(
     <div
       data-modal
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm animate-[fade-in_120ms_ease-out]"
+      className={`fixed inset-0 z-50 animate-[fade-in_120ms_ease-out] transition ${dragging ? 'pointer-events-none' : 'bg-black/60 backdrop-blur-sm'}`}
       onPointerDown={(e) => e.target === e.currentTarget && close()}
     >
       <div
         role="dialog"
         aria-label="Search Spotify"
-        className="mx-auto mt-6 flex max-h-[80vh] w-[min(42rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl bg-neutral-950/95 text-white shadow-2xl shadow-black ring-1 ring-white/10 sm:mt-10"
+        className={`mx-auto mt-6 flex max-h-[80vh] w-[min(42rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl bg-neutral-950/95 text-white shadow-2xl shadow-black ring-1 ring-white/10 transition-opacity sm:mt-10 ${
+          dragging ? 'pointer-events-auto opacity-40' : ''
+        }`}
       >
         <div className="flex items-center gap-3 border-b border-white/10 px-5 py-4">
           <svg viewBox="0 0 24 24" className="size-5 shrink-0 text-white/50" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
@@ -149,7 +154,7 @@ export default function GlobalSearch() {
           {loading && <span className="size-4 shrink-0 animate-spin rounded-full border-2 border-white/20 border-t-white/70" />}
         </div>
 
-        <div className="overflow-y-auto">
+        <div className="no-scrollbar overflow-y-auto">
           {error ? (
             <p className="px-5 py-6 text-sm text-white/50">{error}</p>
           ) : trimmed.length < 2 ? (
@@ -167,6 +172,17 @@ export default function GlobalSearch() {
                     return (
                       <li key={item.key}>
                         <button
+                          draggable={!!item.track}
+                          onDragStart={(e) => {
+                            if (!item.track) return
+                            e.dataTransfer.setData(SEARCH_TRACK, JSON.stringify(item.track))
+                            e.dataTransfer.effectAllowed = 'copy'
+                            setDragging(true)
+                          }}
+                          onDragEnd={(e) => {
+                            setDragging(false)
+                            if (e.dataTransfer.dropEffect !== 'none') close() // dropped somewhere
+                          }}
                           onClick={() => go(item)}
                           onMouseMove={() => setActive(index)}
                           className={`flex w-full items-center gap-3 rounded-lg px-2 text-left transition-colors ${big ? 'py-3' : 'py-1.5'} ${
@@ -210,8 +226,9 @@ function toSections(r: SearchResults, query: string) {
     key: `t:${t.id}`,
     to: `/album/${t.album.id}`, // songs have no page of their own yet
     uri: t.uri, // pointed out on the album page
+    track: t, // can be dragged into a playlist or catalogue
     kind: 'Song',
-    name: t.name,
+    name: withoutFeatures(t.name),
     sub: `${names(t.artists)} · ${t.album.name}`,
     image: smallest(t.album.images),
   }))

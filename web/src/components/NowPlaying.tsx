@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { songState } from '../lib/songLink'
+import { playingPath } from '../lib/run'
 import { addToBucket } from '../lib/bucket'
 import { toast } from '../lib/toast'
 import { isLoggedIn } from '../auth'
@@ -9,6 +10,7 @@ import { onOpenFullPlayer } from '../lib/events'
 import { coverColor } from '../lib/color'
 import type { Track } from '../spotify'
 import { currentPosition, next, previous, seekBy, startPlayer, toggleRepeatOne, togglePlay, useNowPlaying } from '../lib/player'
+import { withoutFeatures } from '../lib/title'
 
 // What's playing, at the bottom: cover, song, artist and a thin progress
 // line in the cover's color (grey while paused). Controlled by keys only:
@@ -126,7 +128,7 @@ export default function NowPlaying() {
   // else to its album, with the song pointed out there.
   const [, kind, contextId] = context?.split(':') ?? []
   const origin =
-    contextId && (kind === 'playlist' || kind === 'album') ? `/${kind}/${contextId}` : track.album.id ? `/album/${track.album.id}` : null
+    (contextId && (kind === 'playlist' || kind === 'album') && playingPath(context, track.uri)) || (track.album.id ? `/album/${track.album.id}` : null)
   const goToOrigin = (e: React.MouseEvent) => {
     if (!origin) return
     e.stopPropagation() // not the full player
@@ -159,7 +161,7 @@ export default function NowPlaying() {
               <p className={`truncate text-sm font-bold transition-colors ${paused ? 'text-white/60' : ''}`}>
                 {/* A span, not a link: the bar itself is a button. */}
                 <span onClick={goToOrigin} className={origin ? 'cursor-pointer hover:underline underline-offset-2' : ''}>
-                  {track.name}
+                  {withoutFeatures(track.name)}
                 </span>
               </p>
               <p className="truncate text-xs text-white/50">

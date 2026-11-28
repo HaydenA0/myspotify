@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { describeError, getAccessToken, SpotifyApiError, spotifyCommand, spotifyLive } from '../auth'
+import { catalogueOfContext } from './catalogues'
+import { isRunContext, runCatalogueOf } from './run'
 import { coverColor } from './color'
 import { toast } from './toast'
 
@@ -14,7 +16,9 @@ export type PlayingTrack = {
   uri: string
   name: string
   artists: { id: string | null; name: string }[]
-  album: { id: string | null; name: string; image?: string; imageLarge?: string } // small for the bar, large for the full player
+  // small image for the bar, large for the full player; catalogue: shown as
+  // that catalogue's album while it plays from it (see blend)
+  album: { id: string | null; name: string; image?: string; imageLarge?: string; catalogue?: string }
   duration: number // ms; 0 when not known yet
 }
 
@@ -56,8 +60,18 @@ let state: NowPlaying = loadSaved()
 const listeners = new Set<() => void>()
 
 let saveTimer = 0
+// Songs playing from a catalogue blend into it: its album's cover and name,
+// whichever album they really come from.
+function blend(s: NowPlaying): NowPlaying {
+  // The run plays several catalogues: each song in its own.
+  const c = isRunContext(s.context) ? runCatalogueOf(s.track?.uri) : catalogueOfContext(s.context)
+  if (!c || !s.track || s.track.album.catalogue === c.playlistId) return s
+  const album = { id: c.albumId, name: c.name, image: c.coverSmall, imageLarge: c.cover, catalogue: c.playlistId }
+  return { ...s, track: { ...s.track, album } }
+}
+
 function set(next: Partial<NowPlaying>) {
-  state = { ...state, ...next }
+  state = blend({ ...state, ...next })
   listeners.forEach((l) => l())
   keepRepeatOn()
   clearTimeout(saveTimer)
@@ -545,7 +559,7 @@ function startRemembered(deviceId?: string) {
 // Plays the song at `position` of a playlist or album, so the rest of that
 // playlist/album follows it, on the device from resolveTarget(). With `track`, the bar switches to it
 // right away instead of waiting for Spotify.
-export async function playInContext(contextUri: string, position: number, track?: PlayingTrack) {
+export async function playInContext(contextUri: string, position: number, track?: PlayingTrack, startMs = 0) {
   player?.activateElement() // the double-click lets the browser play audio
   const target = await resolveTarget()
   if (!target) return noTarget()
@@ -557,7 +571,7 @@ export async function playInContext(contextUri: string, position: number, track?
     spotifyCommand('PUT', `/me/player/play?device_id=${target.id}`, {
       context_uri: contextUri,
       offset: { position }, // by position, so the right copy of a duplicate plays
-      position_ms: 0,
+      position_ms: Math.round(startMs),
     }).then(() => applyRepeatAfterStart(target.id)),
   )
 }

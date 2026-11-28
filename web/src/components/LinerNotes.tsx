@@ -5,6 +5,7 @@ import { coverPalette, isLight, type Palette } from '../lib/color'
 import { DEFAULT_FONT, fontForGenres, getArtistGenres } from '../lib/genreFont'
 import type { Artist, Track } from '../spotify'
 import ArtistLink from './ArtistLink'
+import { withoutFeatures } from '../lib/title'
 
 const SIDE = 15 // songs listed on each side of the record
 
@@ -318,7 +319,7 @@ function TrackColumn({ tracks, start, className }: { tracks: Track[]; start: num
       {tracks.map((t, i) => (
         <li key={`${t.id}-${i}`} className="flex gap-[0.8cqw]">
           <span className="w-[2.4cqw] shrink-0 text-right tabular-nums opacity-60">{start + i}.</span>
-          <span className="min-w-0 truncate">{t.name}</span>
+          <span className="min-w-0 truncate">{withoutFeatures(t.name)}</span>
         </li>
       ))}
     </ol>

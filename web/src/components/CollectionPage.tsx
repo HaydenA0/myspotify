@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { useDataVersion } from '../lib/useDataVersion'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { AuthError, describeError, logout } from '../auth'
 import { useSearch } from '../search'
 import ArtistLink from './ArtistLink'
 import { toggleLock, useLocks } from '../lib/locks'
+import { addAlbumSongs, createCatalogue, deleteCatalogue, removeSongs, useCatalogues } from '../lib/catalogues'
+import type { PlayingTrack } from '../lib/player'
+import { catalogueEdited } from '../lib/run'
 import { toast } from '../lib/toast'
 import LinerNotes from './LinerNotes'
 import TrackList, { artistKey } from './TrackList'
 import BackButton from './BackButton'
 import type { SyncOp } from '../lib/playlistSync'
-import { groupArtists, isAlbumSaved, setAlbumSaved, type Track } from '../spotify'
+import { getPlaylistTracks, groupArtists, isAlbumSaved, setAlbumSaved, type Track } from '../spotify'
 
 export type Collection = {
   title: string
@@ -21,7 +24,9 @@ export type Collection = {
   tracks: Track[]
   showAlbum: boolean // false on album pages, where every row has the same album
   rename?: (title: string) => Promise<void> // makes the title editable (own playlists)
-  albumId?: string // album pages: offer saving it to / removing it from the library
+  albumId?: string // album pages: save to library (bookmark), catalogue (+/−)
+  catalogueOf?: string // catalogue pages: the album it's made from
+  onPlay?: (index: number, track: PlayingTrack) => void // play a song some other way than in contextUri
   applyOps?: (ops: SyncOp[]) => Promise<void> // makes songs editable (own playlists)
   playlistId?: string
   own?: boolean // your own playlist: can be locked
@@ -47,6 +52,57 @@ export default function CollectionPage({ load }: { load: () => Promise<Collectio
         ? [{ label: 'Locked by #mix tag', onClick: () => {} }]
         : [{ label: locked ? 'Unlock playlist' : 'Lock playlist', onClick: () => toggleLock(collection.playlistId!) }]
       : undefined
+
+  // Album pages with a catalogue: + / − on each song.
+  const catalogue = useCatalogues().find((c) => c.albumId === collection?.albumId) ?? null
+  const catalogueVersion = useDataVersion() // e.g. songs removed on the catalogue's own page
+  const [inCatalogue, setInCatalogue] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    setInCatalogue(new Set())
+    if (!catalogue) return
+    let cancelled = false
+    getPlaylistTracks(catalogue.playlistId)
+      .then((t) => !cancelled && setInCatalogue(new Set(t.map((x) => x.uri))))
+      .catch((e) => console.error(e))
+    return () => {
+      cancelled = true
+    }
+  }, [catalogue, catalogueVersion])
+  // Adds or removes songs, showing it at once; on failure, re-reads the truth.
+  async function updateCatalogue(tracks: Track[], adding: boolean) {
+    if (!catalogue || !collection) return
+    const uris = tracks.map((t) => t.uri)
+    setInCatalogue((s) => {
+      const next = new Set(s)
+      uris.forEach((u) => (adding ? next.add(u) : next.delete(u)))
+      return next
+    })
+    try {
+      if (adding) await addAlbumSongs(catalogue, tracks, collection.tracks)
+      else await removeSongs(catalogue, uris)
+      catalogueEdited(catalogue.playlistId) // the run is rewritten before it next plays
+      if (tracks.length > 1) toast(`${adding ? 'Added' : 'Removed'} ${tracks.length} songs ${adding ? 'to' : 'from'} the catalogue`)
+    } catch (e) {
+      console.error(e)
+      toast(`Couldn't update the catalogue: ${describeError(e as Error)}`)
+      setInCatalogue(new Set((await getPlaylistTracks(catalogue.playlistId)).map((x) => x.uri)))
+    }
+  }
+  const catalogueToggle = catalogue
+    ? (t: Track) => <SongCatalogueToggle added={inCatalogue.has(t.uri)} onToggle={() => updateCatalogue([t], !inCatalogue.has(t.uri))} />
+    : undefined
+  // Right-click on selected songs: add the ones not in it, remove the ones in it.
+  const catalogueActions = catalogue
+    ? (tracks: Track[]) => {
+        const out = tracks.filter((t) => !inCatalogue.has(t.uri))
+        const inside = tracks.filter((t) => inCatalogue.has(t.uri))
+        const n = (list: Track[]) => (list.length > 1 ? `${list.length} songs` : '')
+        return [
+          ...(out.length ? [{ label: `Add ${n(out)} to the catalogue`.replace('  ', ' '), onClick: () => updateCatalogue(out, true) }] : []),
+          ...(inside.length ? [{ label: `Remove ${n(inside)} from the catalogue`.replace('  ', ' '), onClick: () => updateCatalogue(inside, false) }] : []),
+        ]
+      }
+    : undefined
 
   const version = useDataVersion()
   const loadedFor = useRef<typeof load | null>(null)
@@ -99,6 +155,15 @@ export default function CollectionPage({ load }: { load: () => Promise<Collectio
                   <EditableTitle title={collection.title} rename={collection.rename} />
                 </div>
                 {collection.albumId && <SaveAlbumButton albumId={collection.albumId} />}
+                {collection.albumId && <CatalogueButton albumId={collection.albumId} albumTracks={collection.tracks} />}
+                {collection.catalogueOf && (
+                  <span
+                    title="Your catalogue of this album"
+                    className="mt-3.5 shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold tracking-[0.2em] text-white/80"
+                  >
+                    CATALOGUE
+                  </span>
+                )}
                 {mix && (
                   <span
                     title="Tagged #mix in its Spotify description"
@@ -119,6 +184,24 @@ export default function CollectionPage({ load }: { load: () => Promise<Collectio
                 applyOps={locked ? undefined : collection.applyOps}
                 onEditFailed={collection.onEditFailed}
                 pageActions={pageActions}
+                rowExtra={catalogueToggle}
+                selectionActions={catalogueActions}
+                removeButtons={!!collection.catalogueOf}
+                addSearch={!!collection.catalogueOf}
+                onPlay={collection.onPlay}
+                emptyHint={
+                  collection.catalogueOf && (
+                    <span>
+                      Nothing here yet.
+                      <br />
+                      Add songs with + on{' '}
+                      <Link to={`/album/${collection.catalogueOf}`} viewTransition className="text-white/80 underline underline-offset-4 hover:text-white">
+                        {collection.title}
+                      </Link>
+                      , pull them from the bucket (right-click), or drag them in from search (/).
+                    </span>
+                  )
+                }
               />
             </section>
             <CollectionInfo
@@ -170,8 +253,8 @@ function CoverBackdrop({ url }: { url?: string }) {
   )
 }
 
-// + to save the album to your library, − to remove it; hidden until the
-// title row is hovered.
+// Bookmark: the album saved in your library (filled) or not. Hidden until
+// the title row is hovered.
 function SaveAlbumButton({ albumId }: { albumId: string }) {
   const [saved, setSaved] = useState<boolean | null>(null)
   const [busy, setBusy] = useState(false)
@@ -204,15 +287,82 @@ function SaveAlbumButton({ albumId }: { albumId: string }) {
     }
     setBusy(false)
   }
+  const label = saved ? 'Remove from your albums' : 'Save to your albums'
   return (
     <button
       onClick={toggle}
       disabled={busy}
-      title={saved ? 'Remove from your albums' : 'Save to your albums'}
-      aria-label={saved ? 'Remove from your albums' : 'Save to your albums'}
-      className="mt-2 grid size-9 shrink-0 place-items-center rounded-full text-2xl leading-none text-white/70 opacity-0 transition group-hover/title:opacity-100 hover:bg-white/10 hover:text-white focus-visible:opacity-100 disabled:opacity-40"
+      title={label}
+      aria-label={label}
+      aria-pressed={saved}
+      className={`${titleButton} ${saved ? 'text-white' : 'text-white/60'}`}
     >
-      {saved ? '−' : '+'}
+      <svg viewBox="0 0 24 24" className="size-5" fill={saved ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+        <path d="M6 3.5h12a.5.5 0 0 1 .5.5v16.5l-6.5-4.5-6.5 4.5V4a.5.5 0 0 1 .5-.5z" />
+      </svg>
+    </button>
+  )
+}
+
+// + makes a catalogue of the album (with all its songs), − deletes it (a
+// second click confirms).
+function CatalogueButton({ albumId, albumTracks }: { albumId: string; albumTracks: Track[] }) {
+  const catalogue = useCatalogues().find((c) => c.albumId === albumId) ?? null
+  const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  useEffect(() => {
+    if (!confirming) return
+    const t = setTimeout(() => setConfirming(false), 3000)
+    return () => clearTimeout(t)
+  }, [confirming])
+
+  async function toggle() {
+    if (catalogue && !confirming) return setConfirming(true)
+    setBusy(true)
+    try {
+      if (catalogue) {
+        await deleteCatalogue(catalogue)
+        toast('Catalogue deleted')
+      } else {
+        await createCatalogue(albumId, albumTracks)
+        toast('Catalogue made with every song · take out the ones you don’t want with −')
+      }
+    } catch (e) {
+      console.error(e)
+      toast(`Couldn't update your catalogues: ${describeError(e as Error)}`)
+    }
+    setConfirming(false)
+    setBusy(false)
+  }
+  const label = catalogue ? (confirming ? 'Click again to delete the catalogue' : 'Delete the catalogue') : 'Make a catalogue of this album'
+  return (
+    <button onClick={toggle} disabled={busy} title={label} aria-label={label} className={`${titleButton} text-2xl text-white/60 ${confirming ? '!opacity-100 !text-white' : ''}`}>
+      {confirming ? <span className="text-xs font-bold whitespace-nowrap">Delete?</span> : catalogue ? '−' : '+'}
+    </button>
+  )
+}
+
+const titleButton =
+  'mt-2 grid h-9 min-w-9 shrink-0 place-items-center rounded-full px-1 leading-none opacity-0 transition group-hover/title:opacity-100 hover:bg-white/10 hover:text-white focus-visible:opacity-100 disabled:opacity-40'
+
+// A song's + / − for the album's catalogue, at the end of its row.
+function SongCatalogueToggle({ added, onToggle }: { added: boolean; onToggle: () => void }) {
+  const label = added ? 'Remove from the catalogue' : 'Add to the catalogue'
+  return (
+    <button
+      onClick={(e) => {
+        e.stopPropagation() // not a row selection
+        onToggle()
+      }}
+      onDoubleClick={(e) => e.stopPropagation()} // not "play"
+      onPointerDown={(e) => e.stopPropagation()} // not a drag or a selection box
+      title={label}
+      aria-label={label}
+      className={`grid size-7 shrink-0 place-items-center rounded-full text-lg leading-none transition hover:bg-white/15 hover:text-white ${
+        added ? 'text-white/70' : 'text-white/30 opacity-0 group-hover:opacity-100'
+      }`}
+    >
+      {added ? '−' : '+'}
     </button>
   )
 }

@@ -22,6 +22,7 @@ import { hasMixTag, isLocked, useLocks } from '../lib/locks'
 import { Link } from 'react-router'
 import { addToPlaylist, getMe, getMyPlaylists, type Playlist } from '../spotify'
 import ArtistLink from './ArtistLink'
+import { withoutFeatures } from '../lib/title'
 
 // The bucket as a workspace: your playlists on the left, the bucket on the
 // right. Drag songs (or a selection) onto a playlist, or select and press Add.
@@ -378,7 +379,7 @@ function PlaylistRow({
                 <li key={`${s.uri}-${i}`} className={`flex gap-2 truncate ${isActive ? 'text-white' : inBucket ? 'text-white/85' : 'text-white/45'}`}>
                   <span className="w-5 shrink-0 text-right text-xs tabular-nums text-white/30">{i + 1}</span>
                   <span className="truncate">
-                    {s.name}
+                    {withoutFeatures(s.name)}
                     {inBucket && <span className="ml-1.5 text-xs text-white/50">{isActive ? '● selected' : '● in bucket'}</span>}
                   </span>
                 </li>
@@ -490,10 +491,10 @@ function BucketRow({
         <span className="block truncate font-medium" onClick={(e) => e.stopPropagation()}>
           {song.album.id ? (
             <Link to={`/album/${song.album.id}`} state={songState(song.uri)} viewTransition className="transition hover:underline underline-offset-4">
-              {song.name}
+              {withoutFeatures(song.name)}
             </Link>
           ) : (
-            song.name
+            withoutFeatures(song.name)
           )}
         </span>
         <span className="block truncate text-sm text-white/50" onClick={(e) => e.stopPropagation()}>
@@ -555,7 +556,7 @@ function DragCard({ songs }: { songs: BucketSong[] }) {
         ))}
       </span>
       <span className="min-w-0">
-        <span className="block truncate font-medium">{songs.length > 1 ? `${songs.length} songs` : first.name}</span>
+        <span className="block truncate font-medium">{songs.length > 1 ? `${songs.length} songs` : withoutFeatures(first.name)}</span>
         <span className="block truncate text-xs text-white/50">Drop on a playlist</span>
       </span>
     </div>

@@ -18,18 +18,19 @@ import { createPortal } from 'react-dom'
 import { planSync, type SyncOp } from '../lib/playlistSync'
 import { useMarquee } from '../lib/useMarquee'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { songState, type SongLinkState } from '../lib/songLink'
+import { SEARCH_TRACK, songState, type SongLinkState } from '../lib/songLink'
 import { useSettings } from '../lib/settings'
 import { describeError } from '../auth'
 import { Highlight, useSearch } from '../search'
 import { addToBucket, useBucket, type BucketSong } from '../lib/bucket'
 import { coverColor } from '../lib/color'
 import { hasMixTag, isLocked, useLocks } from '../lib/locks'
-import { playInContext, useNowPlaying } from '../lib/player'
+import { playInContext, useNowPlaying, type PlayingTrack } from '../lib/player'
 import { toast } from '../lib/toast'
-import { addToPlaylist, getMe, getMyPlaylists, type Artist, type Playlist, type Track } from '../spotify'
+import { addToPlaylist, getMe, getMyPlaylists, searchSpotify, type Artist, type Playlist, type Track } from '../spotify'
 import AnalyzeWindow from './AnalyzeWindow'
 import ArtistLink from './ArtistLink'
+import { withoutFeatures } from '../lib/title'
 
 export const artistKey = (a: Artist) => a.id ?? a.name
 
@@ -38,6 +39,136 @@ type Entry = { key: string; track: Track }
 // Songs of a playlist or album. Songs can always be selected and added to a
 // playlist or the bucket (right-click). With `applyOps` (your own playlists)
 // they can also be reordered and removed, with undo/redo (keys listed in Shortcuts.tsx).
+// A + under the list (shown on hover); it opens a small song search right
+// there, and a picked song goes at the end. It stays open for more.
+function AddFromSearch({ have, alwaysShown, onAdd }: { have: Set<string>; alwaysShown: boolean; onAdd: (t: Track) => void }) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<Track[]>([])
+  const [active, setActive] = useState(0)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const q = query.trim()
+    if (q.length < 2) return setResults([])
+    let cancelled = false
+    const timer = setTimeout(() => {
+      searchSpotify(q)
+        .then((r) => {
+          if (cancelled) return
+          setResults(r.tracks.slice(0, 6))
+          setActive(0)
+        })
+        .catch((e) => console.error(e))
+    }, 300) // spares Spotify a request per key
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [query])
+
+  // Closes on a click elsewhere.
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [open])
+
+  function pick(track: Track | undefined) {
+    if (!track) return
+    if (have.has(track.uri)) return toast('Already here')
+    onAdd(track)
+  }
+
+  if (!open) {
+    return (
+      <div className="group/add mt-1 flex h-12 items-center px-3">
+        <button
+          onClick={() => setOpen(true)}
+          title="Add a song"
+          aria-label="Add a song"
+          className={`grid size-8 place-items-center rounded-full text-xl leading-none text-white/50 transition hover:bg-white/10 hover:text-white ${
+            alwaysShown ? '' : 'opacity-0 group-hover/add:opacity-100 focus-visible:opacity-100'
+          }`}
+        >
+          +
+        </button>
+      </div>
+    )
+  }
+  return (
+    <div ref={ref} data-escapable className="mt-2 max-w-xl rounded-xl bg-white/5 p-2 ring-1 ring-white/10 animate-[fade-in_120ms_ease-out]">
+      <input
+        autoFocus
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setOpen(false)
+          else if (e.key === 'Enter') pick(results[active])
+          else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault()
+            const step = e.key === 'ArrowDown' ? 1 : -1
+            setActive((a) => (results.length ? (a + step + results.length) % results.length : 0))
+          }
+        }}
+        placeholder="Add a song…"
+        className="w-full bg-transparent px-2 py-1.5 placeholder:text-white/35 focus:outline-none"
+      />
+      {results.length > 0 && (
+        <ul className="mt-1 space-y-0.5">
+          {results.map((t, i) => {
+            const here = have.has(t.uri)
+            return (
+              <li key={t.uri}>
+                <button
+                  onClick={() => pick(t)}
+                  onMouseMove={() => setActive(i)}
+                  className={`flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors ${i === active ? 'bg-white/10' : ''}`}
+                >
+                  {t.album.images?.at(-1)?.url ? (
+                    <img src={t.album.images.at(-1)!.url} alt="" className="size-9 shrink-0 rounded object-cover" />
+                  ) : (
+                    <span className="grid size-9 shrink-0 place-items-center rounded bg-white/10 text-white/30">♪</span>
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{withoutFeatures(t.name)}</span>
+                    <span className="block truncate text-xs text-white/50">{t.artists.map((a) => a.name).join(', ')}</span>
+                  </span>
+                  <span className="shrink-0 text-sm text-white/40">{here ? '✓' : '+'}</span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+// A small round button at the end of a row, shown while the row is hovered.
+// It never selects, plays, drags or draws a box.
+function RowButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={(e) => {
+        e.stopPropagation()
+        onClick()
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      title={label}
+      aria-label={label}
+      className="grid size-7 shrink-0 place-items-center rounded-full text-lg leading-none text-white/40 opacity-0 transition group-hover:opacity-100 hover:bg-white/15 hover:text-white"
+    >
+      {children}
+    </button>
+  )
+}
+
+// Drop spot meaning "after the last song" (e.g. in an empty list).
+const END = '#end'
+
 export default function TrackList({
   tracks,
   showAlbum,
@@ -46,6 +177,12 @@ export default function TrackList({
   applyOps,
   onEditFailed,
   pageActions,
+  rowExtra,
+  emptyHint,
+  selectionActions,
+  removeButtons,
+  addSearch,
+  onPlay,
 }: {
   tracks: Track[]
   showAlbum: boolean
@@ -54,6 +191,12 @@ export default function TrackList({
   applyOps?: (ops: SyncOp[]) => Promise<void>
   onEditFailed?: () => void
   pageActions?: { label: string; onClick: () => void }[] // extra items for the page's right-click menu
+  rowExtra?: (track: Track) => React.ReactNode // e.g. a catalogue's +/− at the end of each row
+  emptyHint?: React.ReactNode // shown in an empty list you can add to
+  selectionActions?: (tracks: Track[]) => { label: string; onClick: () => void }[] // extra right-click items for the selected songs
+  removeButtons?: boolean // a − on each row (shown on hover) that takes it out, like Delete
+  addSearch?: boolean // a + after the last song (shown on hover) opening a song search to add from
+  onPlay?: (index: number, track: PlayingTrack) => void // instead of playing it in contextUri (e.g. a catalogue in the run)
 }) {
   const { matches, query } = useSearch()
   const wide = useMediaQuery('(min-width: 1280px)') // xl: room for two song columns
@@ -268,8 +411,8 @@ export default function TrackList({
   // Plays the song at `index` in this playlist/album (double-click, Enter).
   function playAt(index: number) {
     const entry = entriesRef.current[index]
-    if (!contextUri || !entry) return
-    playInContext(contextUri, index, {
+    if (!entry || (!contextUri && !onPlay)) return
+    const track: PlayingTrack = {
       uri: entry.track.uri,
       name: entry.track.name,
       artists: entry.track.artists,
@@ -280,7 +423,9 @@ export default function TrackList({
         imageLarge: entry.track.album.images?.[0]?.url ?? cover,
       },
       duration: entry.track.duration_ms ?? 0,
-    })
+    }
+    if (onPlay) onPlay(index, track)
+    else playInContext(contextUri!, index, track)
   }
   const playAtRef = useRef(playAt)
   playAtRef.current = playAt
@@ -382,7 +527,9 @@ export default function TrackList({
     // Only while the card is over the song list (not still over the panel).
     const list = listRef.current?.getBoundingClientRect()
     const x = dragged ? dragged.left + dragged.width / 2 : -1
-    if (!over || !dragged || !list || x < list.left || x > list.right) return setDropTarget(null)
+    if (!dragged || !list || x < list.left || x > list.right) return setDropTarget(null)
+    if (entriesRef.current.length === 0) return setDropTarget({ key: END, after: true })
+    if (!over) return setDropTarget(null)
     const after = dragged.top + dragged.height / 2 > over.rect.top + over.rect.height / 2
     setDropTarget({ key: String(over.id), after })
   }
@@ -392,7 +539,7 @@ export default function TrackList({
     const target = dropTarget
     fromBucket.current = null
     setDropTarget(null)
-    if (!over || !target) return
+    if (!target || (!over && target.key !== END)) return
     if (!canEdit) {
       toast('Close the search to add songs')
       return
@@ -404,18 +551,67 @@ export default function TrackList({
       toast(skipped > 1 ? 'Those are already in this playlist' : 'Already in this playlist')
       return
     }
-    const list = entriesRef.current
-    const at = list.findIndex((e) => e.key === target.key) + (target.after ? 1 : 0)
-    const stamp = Date.now()
-    const added: Entry[] = addable.map((s, i) => ({
-      key: `${s.uri}#added-${stamp}-${i}`,
-      track: { id: s.id, uri: s.uri, name: s.name, type: 'track', album: s.album, artists: s.artists },
-    }))
-    commit([...list.slice(0, at), ...added, ...list.slice(at)])
-    setSelected(new Set(added.map((e) => e.key)))
+    insertAt(
+      target,
+      addable.map((s) => ({ id: s.id, uri: s.uri, name: s.name, type: 'track', album: s.album, artists: s.artists })),
+    )
     setPullSelected(new Set())
-    toast(`Added ${songCount(added.length)}${skipped ? ` · ${skipped} skipped (already here or local)` : ''}`)
+    if (skipped) toast(`${skipped} skipped (already here or local)`)
   }
+
+  // Puts songs in at a drop spot (before/after a row, or END), selects them.
+  function insertAt(target: { key: string; after: boolean }, added: Track[]) {
+    const list = entriesRef.current
+    const at = target.key === END ? list.length : list.findIndex((e) => e.key === target.key) + (target.after ? 1 : 0)
+    const stamp = Date.now()
+    const entries: Entry[] = added.map((track, i) => ({ key: `${track.uri}#added-${stamp}-${i}`, track }))
+    commit([...list.slice(0, at), ...entries, ...list.slice(at)])
+    setSelected(new Set(entries.map((e) => e.key)))
+    toast(`Added ${songCount(entries.length)}`)
+  }
+
+  // Songs dragged in from the "/" search (a native drag, not dnd-kit's).
+  const [searchDrag, setSearchDrag] = useState(false)
+  function searchDropSpot(e: React.DragEvent): { key: string; after: boolean } | null {
+    const list = entriesRef.current
+    if (list.length === 0) return { key: END, after: true }
+    // The row under the pointer, or the closest one above it.
+    let best: { key: string; after: boolean } | null = null
+    for (const entry of list) {
+      const r = rowRefs.current.get(entry.key)?.getBoundingClientRect()
+      if (!r || e.clientX < r.left || e.clientX > r.right) continue
+      if (e.clientY >= r.top && e.clientY <= r.bottom) return { key: entry.key, after: e.clientY > r.top + r.height / 2 }
+      if (e.clientY > r.bottom) best = { key: entry.key, after: true }
+    }
+    return best ?? { key: list[0].key, after: false }
+  }
+  const searchDropHandlers = canEdit
+    ? {
+        onDragOver: (e: React.DragEvent) => {
+          if (!e.dataTransfer.types.includes(SEARCH_TRACK)) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'copy'
+          setSearchDrag(true)
+          setDropTarget(searchDropSpot(e))
+        },
+        onDragLeave: (e: React.DragEvent) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node)) return
+          setSearchDrag(false)
+          setDropTarget(null)
+        },
+        onDrop: (e: React.DragEvent) => {
+          const raw = e.dataTransfer.getData(SEARCH_TRACK)
+          const target = searchDropSpot(e)
+          setSearchDrag(false)
+          setDropTarget(null)
+          if (!raw || !target) return
+          e.preventDefault()
+          const track = JSON.parse(raw) as Track
+          if (inPlaylist.has(track.uri)) return toast('Already here')
+          insertAt(target, [track])
+        },
+      }
+    : {}
 
   function onDragEnd({ active, over }: DragEndEvent) {
     setDragging(null)
@@ -465,7 +661,7 @@ export default function TrackList({
     }
   }, [highlight, location.key, entries])
 
-  if (tracks.length === 0 && entries.length === 0) {
+  if (tracks.length === 0 && entries.length === 0 && !applyOps) {
     return <p className="text-center text-white/50">No songs here.</p>
   }
   // Keep each song's position in the full list, so numbers don't shift.
@@ -481,7 +677,7 @@ export default function TrackList({
   return (
     <>
       {error && <p className="mb-3 px-3 text-sm text-white/60">{error}</p>}
-      {shown.length === 0 ? (
+      {shown.length === 0 && !(entries.length === 0 && canEdit) ? (
         <p className="px-3 text-white/50">{entries.length === 0 ? 'No songs here.' : 'No matching songs.'}</p>
       ) : (
         <DndContext
@@ -503,13 +699,16 @@ export default function TrackList({
             {/* Swallow the click that ends a drag or a box, so it doesn't follow a link. */}
             <ol
               ref={listRef}
+              {...searchDropHandlers}
               data-contiguous={contiguous}
               // Two columns on wide screens, read down the left then the right.
               style={{
                 ['--glow' as string]: glow,
                 ...(twoColumns && { gridTemplateRows: `repeat(${Math.ceil(shown.length / 2)}, auto)` }),
               }}
-              className={`select-none ${twoColumns ? 'grid grid-flow-col grid-cols-2 gap-x-6' : ''}`}
+              className={`select-none ${twoColumns ? 'grid grid-flow-col grid-cols-2 gap-x-6' : ''} ${
+                entries.length === 0 ? `min-h-48 rounded-xl border border-dashed transition ${searchDrag || dropTarget ? 'border-white/50 bg-white/5' : 'border-white/15'}` : ''
+              }`}
               onClickCapture={(e) => {
                 if (justDragged.current || marquee.justEnded.current) {
                   e.preventDefault()
@@ -517,6 +716,9 @@ export default function TrackList({
                 }
               }}
             >
+              {entries.length === 0 && (
+                <li className="grid min-h-48 place-items-center px-6 text-center text-sm text-white/45">{emptyHint ?? 'Drag songs here'}</li>
+              )}
               {shown.map(({ entry, i }) => (
                 <Row
                   key={entry.key}
@@ -529,8 +731,18 @@ export default function TrackList({
                   dropLine={dropTarget?.key === entry.key ? (dropTarget.after ? 'after' : 'before') : null}
                   nowPlaying={entry.track.uri === now.track?.uri ? (now.paused ? 'paused' : 'playing') : null}
                   flash={entry.key === flashing}
+                  extra={
+                    <>
+                      {rowExtra?.(entry.track)}
+                      {removeButtons && canEdit && (
+                        <RowButton label="Remove" onClick={() => commit(entriesRef.current.filter((x) => x.key !== entry.key))}>
+                          −
+                        </RowButton>
+                      )}
+                    </>
+                  }
                   onClick={(e) => onRowClick(e, entry.key)}
-                  onDoubleClick={contextUri ? () => playAt(i) : undefined}
+                  onDoubleClick={contextUri || onPlay ? () => playAt(i) : undefined}
                   onContextMenu={(e) => onRowContextMenu(e, entry.key)}
                   rowRef={(el) => {
                     if (el) rowRefs.current.set(entry.key, el)
@@ -540,6 +752,13 @@ export default function TrackList({
               ))}
             </ol>
           </SortableContext>
+          {addSearch && canEdit && (
+            <AddFromSearch
+              have={inPlaylist}
+              alwaysShown={entries.length === 0}
+              onAdd={(track) => insertAt({ key: END, after: true }, [track])}
+            />
+          )}
           {pullOpen && (
             <BucketPanel
               songs={bucket}
@@ -583,6 +802,7 @@ export default function TrackList({
           onRemove={canEdit ? removeSelection : undefined}
           onPullFromBucket={canEdit && bucket.length ? () => setPullOpen(true) : undefined}
           onAnalyze={() => setAnalyzing(selectedTracks()[0] ?? null)}
+          extra={selectionActions?.(selectedTracks())}
           // Not on album pages (that's where you are). The song is pointed out there.
           onGoToAlbum={(() => {
             const t = selectedTracks()[0]
@@ -627,6 +847,7 @@ function Row({
   dropLine,
   nowPlaying,
   flash,
+  extra,
   onClick,
   onDoubleClick,
   onContextMenu,
@@ -641,6 +862,7 @@ function Row({
   dropLine: 'before' | 'after' | null // where songs from the bucket would land
   nowPlaying: 'playing' | 'paused' | null // this is the song playing right now
   flash: boolean // pointed out after a link to it
+  extra?: React.ReactNode // at the end of the row
   onClick: (e: React.MouseEvent) => void
   onDoubleClick?: () => void
   onContextMenu: (e: React.MouseEvent) => void
@@ -696,7 +918,7 @@ function Row({
           className="truncate font-medium text-white/90 group-hover:text-white"
           style={nowPlaying ? { color: 'color-mix(in srgb, var(--glow) 40%, white)' } : undefined}
         >
-          <Highlight text={t.name} />
+          <Highlight text={withoutFeatures(t.name)} />
         </p>
         <p className="truncate text-sm text-white/50"><ArtistLine track={t} /></p>
       </div>
@@ -713,6 +935,7 @@ function Row({
         ) : (
           <span className="min-w-0 max-w-[40%] truncate text-right text-sm text-white/50"><Highlight text={t.album.name} /></span>
         ))}
+      {extra}
     </li>
   )
 }
@@ -848,7 +1071,7 @@ function PanelSong({
         <span className="grid size-9 shrink-0 place-items-center rounded bg-white/10 text-white/30">♪</span>
       )}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">{song.name}</span>
+        <span className="block truncate text-sm font-medium">{withoutFeatures(song.name)}</span>
         <span className="block truncate text-xs text-white/50">
           {here ? 'In this playlist' : song.artists.map((a) => a.name).join(', ')}
         </span>
@@ -868,7 +1091,7 @@ function BucketDragCard({ songs }: { songs: BucketSong[] }) {
         <span className="grid size-10 shrink-0 place-items-center rounded bg-white/10">♪</span>
       )}
       <span className="min-w-0">
-        <span className="block truncate text-sm font-medium">{songs.length > 1 ? `${songs.length} songs` : first.name}</span>
+        <span className="block truncate text-sm font-medium">{songs.length > 1 ? `${songs.length} songs` : withoutFeatures(first.name)}</span>
         <span className="block truncate text-xs text-white/50">Drop between two songs</span>
       </span>
     </div>
@@ -955,6 +1178,7 @@ function SelectionMenu({
   onPullFromBucket,
   onAnalyze,
   onGoToAlbum,
+  extra,
 }: {
   x: number
   y: number
@@ -967,6 +1191,7 @@ function SelectionMenu({
   onPullFromBucket?: () => void
   onAnalyze: () => void
   onGoToAlbum?: () => void // one song, outside its album
+  extra?: { label: string; onClick: () => void }[]
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: x, top: y })
@@ -1031,6 +1256,11 @@ function SelectionMenu({
           Go to album
         </button>
       )}
+      {extra?.map((action) => (
+        <button key={action.label} role="menuitem" className={item} onClick={() => (action.onClick(), onClose())}>
+          {action.label}
+        </button>
+      ))}
       {picking && (
         <PlaylistPicker
           // Beside the menu, on whichever side has room.

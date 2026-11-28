@@ -10,6 +10,7 @@ export type Settings = {
   twoColumns: boolean // song lists in two columns on wide windows
   switchToNewTab: boolean // right-click opens a tab and goes to it (else in the background)
   pauseOnClose: boolean // closing the window pauses this computer's player
+  cataloguesByArtist: boolean // the catalogues page in artist sections (else one grid)
 }
 
 export const DEFAULTS: Settings = {
@@ -19,6 +20,7 @@ export const DEFAULTS: Settings = {
   twoColumns: true,
   switchToNewTab: false,
   pauseOnClose: true,
+  cataloguesByArtist: true,
 }
 
 const KEY = 'settings'

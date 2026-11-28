@@ -38,6 +38,18 @@ function classify(text: string): Part {
   return { kind: 'keep' }
 }
 
+// Just the featured artists out ("(feat. X)", "[with X]", "- feat. X",
+// "ft. X"): the artist line under every title already lists them. For song
+// lists, the bar, the bucket and search; displayTitle goes further.
+export function withoutFeatures(name: string) {
+  const cleaned = name
+    .replace(/\s*[([](feat\.?|ft\.?|featuring|with)\s[^()[\]]*[)\]]/gi, '')
+    .replace(/\s+[-–—]\s+(feat\.?|ft\.?|featuring|with)\s.*$/i, '')
+    .replace(/\s+(feat\.?|ft\.|featuring)\s.*$/i, '')
+    .trim()
+  return cleaned || name
+}
+
 export function displayTitle(name: string): { title: string; tags: string[] } {
   const tags: string[] = []
   let title = name

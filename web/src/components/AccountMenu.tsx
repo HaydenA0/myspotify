@@ -86,6 +86,7 @@ function SettingsSection() {
           <Toggle label="Two song columns on wide windows" checked={s.twoColumns} onChange={(v) => updateSettings({ twoColumns: v })} />
           <Toggle label="Go to new tabs right away" checked={s.switchToNewTab} onChange={(v) => updateSettings({ switchToNewTab: v })} />
           <Toggle label="Pause when the window closes" checked={s.pauseOnClose} onChange={(v) => updateSettings({ pauseOnClose: v })} />
+          <Toggle label="Catalogues grouped by artist" checked={s.cataloguesByArtist} onChange={(v) => updateSettings({ cataloguesByArtist: v })} />
 
           <button onClick={() => updateSettings(DEFAULTS)} className="text-xs text-white/40 transition hover:text-white">
             Reset to defaults

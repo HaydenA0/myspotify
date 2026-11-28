@@ -18,6 +18,8 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
     title: 'Anywhere',
     keys: [
       ['/', 'Search Spotify'],
+      ['C', 'Your catalogues (C again: back)'],
+      ['Ctrl + click a catalogue', 'Line it up in the run (numbered)'],
       ['Ctrl + V a Spotify link', 'Open that song, album, artist or playlist'],
       ['Ctrl + F', 'Search this page'],
       ['Esc', 'Close / deselect, else back a page'],
@@ -53,6 +55,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['Alt + Home / End', 'Move it to the top / bottom'],
       ['Delete', 'Remove the selection'],
       ['Right-click the page', 'Pull songs in from the bucket'],
+      ['Drag a song from search (/)', 'Add it here (playlists, catalogues)'],
       ['Ctrl + Z', 'Undo'],
       ['Ctrl + Shift + Z / Ctrl + Y', 'Redo'],
     ],

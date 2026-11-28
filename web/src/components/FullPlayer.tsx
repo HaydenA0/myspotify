@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
 import { displayTitle } from '../lib/title'
 import { songState } from '../lib/songLink'
+import { playingPath, runPlayingName } from '../lib/run'
 import { coverPalette, type Palette } from '../lib/color'
 import { DEFAULT_FONT, fontForGenres, getArtistGenres } from '../lib/genreFont'
 import { getLyrics, type Lyrics } from '../lib/lyrics'
@@ -175,9 +176,9 @@ function PlayingFrom({ context, uri }: { context: string | null; uri?: string })
   }, [kind, id])
 
   if (!context) return null
-  const label = context.includes(':collection') ? 'Liked Songs' : name
+  const label = context.includes(':collection') ? 'Liked Songs' : (runPlayingName(context, uri) ?? name)
   if (!label) return null
-  const to = kind === 'playlist' || kind === 'album' || kind === 'artist' ? `/${kind}/${id}` : null
+  const to = playingPath(context, uri)
   return (
     <p className="truncate pt-1 text-sm text-white/45">
       Playing from{' '}

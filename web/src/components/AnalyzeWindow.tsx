@@ -8,6 +8,7 @@ import { playTrack } from '../lib/player'
 import { toast } from '../lib/toast'
 import { findOnSpotify, getTrackIsrc, type Track } from '../spotify'
 import ArtistLink from './ArtistLink'
+import { withoutFeatures } from '../lib/title'
 
 // What's known about a song (genres, who made it) and songs related to it:
 // played together by listeners, made by the same producers, or by similar
@@ -86,7 +87,7 @@ export default function AnalyzeWindow({ track, cover, onClose }: { track: Track;
           )}
           <div className="min-w-0 flex-1">
             <p className="text-xs uppercase tracking-[0.25em] text-white/45">Analysis</p>
-            <h2 className="truncate text-2xl font-bold">{track.name}</h2>
+            <h2 className="truncate text-2xl font-bold">{withoutFeatures(track.name)}</h2>
             <p className="truncate text-white/60">
               {track.artists.map((a, i) => (
                 <span key={a.id ?? a.name}>
@@ -272,7 +273,7 @@ function Suggestion({ song }: { song: SuggestionGroup['songs'][number] }) {
         <span className="grid size-10 shrink-0 place-items-center rounded bg-white/10 text-white/30">{match === undefined ? '…' : '♪'}</span>
       )}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">{match?.name ?? song.title}</span>
+        <span className="block truncate text-sm font-medium">{withoutFeatures(match?.name ?? song.title)}</span>
         <span className="block truncate text-xs text-white/50">
           {match ? match.artists.map((a) => a.name).join(', ') : song.artist}
           {match === null && ' · not on Spotify'}
