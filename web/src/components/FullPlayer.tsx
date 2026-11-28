@@ -1,41 +1,46 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
 import { displayTitle } from '../lib/title'
 import { songState } from '../lib/songLink'
 import { playingPath, runPlayingName } from '../lib/run'
 import { coverPalette, type Palette } from '../lib/color'
-import { DEFAULT_FONT, fontForGenres, getArtistGenres } from '../lib/genreFont'
+import { useSongFont } from '../lib/genreFont'
+import { useBeatVars } from '../lib/beats'
 import { getLyrics, type Lyrics } from '../lib/lyrics'
 import { currentPosition, seek, useNowPlaying, type NowPlaying } from '../lib/player'
 import { getAlbum, getArtist, getPlaylist } from '../spotify'
 import ArtistLink from './ArtistLink'
+import CinemaBackdrop from './CinemaBackdrop'
+import CrossfadeImage from './CrossfadeImage'
 
 // The full-screen player: the cover, song and where it's playing from on the
 // left with a seek bar; time-synced lyrics drifting on the right; everything
 // washed in the cover's colors. Opened from the bottom bar or with F.
 export default function FullPlayer({ onClose, closing }: { onClose: () => void; closing?: boolean }) {
   const now = useNowPlaying()
-  const { track, paused } = now
+  const { track } = now
+  // Paused only once it stays paused a moment: a song change briefly reports
+  // "paused", which mustn't shrink the cover or stop the motion.
+  const [paused, setPaused] = useState(now.paused)
+  useEffect(() => {
+    if (!now.paused) return setPaused(false)
+    const t = setTimeout(() => setPaused(true), 500)
+    return () => clearTimeout(t)
+  }, [now.paused])
   const [palette, setPalette] = useState<Palette | null>(null)
-  const [font, setFont] = useState(DEFAULT_FONT)
+  const font = useSongFont(track)
   const cover = track?.album.imageLarge ?? track?.album.image
+  // --beat / --energy for the background (the lyrics don't move with it; the
+  // cover only bumps during a song change).
+  const root = useRef<HTMLDivElement>(null)
+  useBeatVars(root, now)
+  const [cinema, setCinema] = useState(true)
+  const noCinema = useCallback(() => setCinema(false), [])
 
   useEffect(() => {
     if (cover) coverPalette(cover).then(setPalette)
   }, [cover])
-
-  const leadId = track?.artists[0]?.id
-  useEffect(() => {
-    if (!leadId) return
-    let cancelled = false
-    getArtistGenres(leadId)
-      .then((g) => fontForGenres(g, track?.album.name ?? ''))
-      .then((f) => !cancelled && setFont(f))
-    return () => {
-      cancelled = true
-    }
-  }, [leadId, track?.album.name])
 
   // Esc closes; the page behind doesn't scroll.
   useEffect(() => {
@@ -54,15 +59,24 @@ export default function FullPlayer({ onClose, closing }: { onClose: () => void; 
 
   return createPortal(
     <div
+      ref={root}
       data-modal
       role="dialog"
       aria-label="Now playing"
-      className={`fixed inset-0 z-50 overflow-hidden text-white antialiased ${
+      className={`song-colors fixed inset-0 z-50 overflow-hidden text-white antialiased ${
         closing ? 'animate-[player-out_260ms_ease-in_forwards]' : 'animate-[player-in_420ms_cubic-bezier(0.22,1,0.36,1)]'
       }`}
       style={{ ['--accent' as string]: accent }}
     >
-      <Backdrop cover={cover} colors={colors} paused={paused} />
+      {/* The GPU background; the CSS one where WebGL2 isn't available. */}
+      {cinema ? (
+        <CinemaBackdrop cover={cover} colors={colors} paused={paused} onUnsupported={noCinema} />
+      ) : (
+        <Backdrop cover={cover} colors={colors} paused={paused} />
+      )}
+      {/* Lights down: letterbox bars slide in through quiet stretches. */}
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-[5] bg-black" style={{ height: 'calc(max(var(--quiet, 0) - 0.35, 0) * 11vh)' }} />
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] bg-black" style={{ height: 'calc(max(var(--quiet, 0) - 0.35, 0) * 11vh)' }} />
 
       <button
         onClick={onClose}
@@ -77,20 +91,30 @@ export default function FullPlayer({ onClose, closing }: { onClose: () => void; 
       <div className="mx-auto grid h-full max-w-[90rem] items-center gap-10 px-6 py-16 sm:px-12 lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] lg:gap-20">
         {/* Left: cover, song, where it plays from, seek bar. */}
         <section className="mx-auto w-full max-w-md lg:max-w-none">
+          {/* Paused: shrinks and dims a little (a transition, so it eases back). */}
           <div
-            className={`aspect-square w-full overflow-hidden rounded-2xl shadow-[0_30px_80px_-20px_rgb(0_0_0/0.8)] transition-[transform,filter] duration-700 ${
-              paused ? 'scale-[0.94] brightness-75 saturate-75' : 'animate-[breathe_6s_ease-in-out_infinite]'
-            }`}
+            className={`aspect-square w-full transition-[transform,filter] duration-700 ${paused ? 'scale-[0.94] brightness-75 saturate-75' : ''}`}
           >
-            {cover ? (
-              <img src={cover} alt="" className="size-full object-cover" />
-            ) : (
-              <div className="grid size-full place-items-center bg-white/10 text-7xl text-white/30">♪</div>
-            )}
+          {/* The slow breathing never restarts (that would snap the size back,
+              e.g. at a song change, which briefly reports "paused"): it only
+              holds still while paused and carries on from there. */}
+          <div
+            className="size-full overflow-hidden rounded-2xl shadow-[0_30px_80px_-20px_rgb(0_0_0/0.8)] animate-[breathe_6s_ease-in-out_infinite]"
+            style={{ animationPlayState: paused ? 'paused' : 'running' }}
+          >
+            {/* Only around a song change (--surge), the cover bumps to the kick. */}
+            <div className="size-full will-change-transform" style={{ transform: 'scale(calc(1 + var(--beat, 0) * var(--surge, 0) * 0.025))' }}>
+              <CrossfadeImage
+                src={cover}
+                className="size-full object-cover"
+                fallback={<div className="grid size-full place-items-center bg-white/10 text-7xl text-white/30">♪</div>}
+              />
+            </div>
+          </div>
           </div>
 
           <div className="mt-8 space-y-1.5">
-            <h2 className="line-clamp-2 text-4xl leading-tight font-bold" style={{ fontFamily: `"${font}"` }}>
+            <h2 className="line-clamp-2 text-4xl leading-tight font-bold" style={font}>
               {displayTitle(track.name).title}
               {/* Version tags (LIVE, REMIX…), then R when repeating this song. */}
               {displayTitle(track.name).tags.map((tag) => (
@@ -136,23 +160,37 @@ function Backdrop({ cover, colors, paused }: { cover?: string; colors: string[];
   const blobs = [colors[0], colors[1] ?? colors[0], colors[2] ?? colors[0]]
   const state = { animationPlayState: paused ? 'paused' : 'running' } as const
   return (
-    <div aria-hidden className="absolute inset-0 -z-10 overflow-hidden bg-black">
-      {cover && <img src={cover} alt="" className="absolute inset-0 size-full scale-150 object-cover opacity-40 blur-[120px] saturate-150" />}
+    <div
+      aria-hidden
+      className="song-colors absolute inset-0 -z-10 overflow-hidden bg-black"
+      // The blobs' colors glide to the new cover's (registered in index.css).
+      style={{ ['--blob-a' as string]: blobs[0], ['--blob-b' as string]: blobs[1], ['--blob-c' as string]: blobs[2] }}
+    >
+      <span className="absolute inset-0 scale-150 opacity-40">
+        <CrossfadeImage src={cover} className="size-full object-cover blur-[120px] saturate-150" />
+      </span>
       {/* Soft blobs as radial gradients (no blur filter), moved by the GPU. */}
-      <div
-        className="absolute -top-1/4 -left-1/4 size-[80vmax] opacity-60 will-change-transform animate-[drift-a_26s_ease-in-out_infinite_alternate]"
-        style={{ background: blob(blobs[0]), ...state }}
-      />
-      <div
-        className="absolute -right-1/4 -bottom-1/4 size-[75vmax] opacity-50 will-change-transform animate-[drift-b_32s_ease-in-out_infinite_alternate]"
-        style={{ background: blob(blobs[1]), ...state }}
-      />
-      <div
-        className="absolute top-1/4 left-1/3 size-[55vmax] opacity-40 will-change-transform animate-[drift-c_38s_ease-in-out_infinite_alternate]"
-        style={{ background: blob(blobs[2]), ...state }}
-      />
-      {/* Darken enough for white text, and a soft vignette. */}
-      <div className="absolute inset-0 bg-black/45" />
+      {/* Each blob swells with the beat (on its wrapper, so it doesn't fight the drift). */}
+      <div className="absolute inset-0 will-change-transform" style={{ transform: 'scale(calc(1 + var(--beat, 0) * 0.28 + var(--energy, 0) * 0.14))', opacity: 'calc(0.7 + var(--energy, 0) * 0.15 + var(--beat, 0) * 0.3 + var(--surge, 0) * 0.3)' }}>
+        <div
+          className="absolute -top-1/4 -left-1/4 size-[80vmax] opacity-60 will-change-transform animate-[drift-a_26s_ease-in-out_infinite_alternate]"
+          style={{ background: blob('var(--blob-a)'), ...state }}
+        />
+      </div>
+      <div className="absolute inset-0 will-change-transform" style={{ transform: 'scale(calc(1 + var(--beat, 0) * 0.2 + var(--energy, 0) * 0.18))', opacity: 'calc(0.7 + var(--energy, 0) * 0.2 + var(--beat, 0) * 0.25 + var(--surge, 0) * 0.3)' }}>
+        <div
+          className="absolute -right-1/4 -bottom-1/4 size-[75vmax] opacity-50 will-change-transform animate-[drift-b_32s_ease-in-out_infinite_alternate]"
+          style={{ background: blob('var(--blob-b)'), ...state }}
+        />
+      </div>
+      <div className="absolute inset-0 will-change-transform" style={{ transform: 'scale(calc(1 + var(--beat, 0) * 0.35 + var(--energy, 0) * 0.12))', opacity: 'calc(0.65 + var(--energy, 0) * 0.15 + var(--beat, 0) * 0.35 + var(--surge, 0) * 0.35)' }}>
+        <div
+          className="absolute top-1/4 left-1/3 size-[55vmax] opacity-40 will-change-transform animate-[drift-c_38s_ease-in-out_infinite_alternate]"
+          style={{ background: blob('var(--blob-c)'), ...state }}
+        />
+      </div>
+      {/* Darken enough for white text (less when the music is loud or on a beat), and a soft vignette. */}
+      <div className="absolute inset-0 bg-black" style={{ opacity: 'calc(0.5 - var(--energy, 0) * 0.2 - var(--beat, 0) * 0.25 - var(--surge, 0) * 0.25)' }} />
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgb(0_0_0/0.55))]" />
     </div>
   )
@@ -267,39 +305,52 @@ function SeekBar({ now }: { now: NowPlaying }) {
 // Lyrics that glide with the song: the current line bright and glowing,
 // the rest dimmer and blurrier the further away they are. Click a line to
 // jump there.
+type Line = { time: number; text: string }
+
+// Lyrics of what's playing; each song's fade in as it starts.
 function LyricsView({ now }: { now: NowPlaying }) {
   const track = now.track!
-  const [lyrics, setLyrics] = useState<Lyrics | null>(null)
+  const [lyrics, setLyrics] = useState<{ uri: string; lyrics: Lyrics } | null>(null)
 
   useEffect(() => {
-    setLyrics(null)
     let cancelled = false
-    getLyrics(track).then((l) => !cancelled && setLyrics(l))
+    getLyrics(track).then((l) => !cancelled && setLyrics({ uri: track.uri, lyrics: l }))
     return () => {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [track.uri])
 
-  if (!lyrics) return <Centered>…</Centered>
-  if (lyrics.kind === 'none') return <Centered>No lyrics found for this song.</Centered>
-  if (lyrics.kind === 'instrumental') return <Centered big>♪ Instrumental</Centered>
-  if (lyrics.kind === 'plain') {
-    return (
+  const mine = lyrics?.uri === track.uri ? lyrics.lyrics : null
+  let content: React.ReactNode
+  if (!mine) {
+    content = <Centered>…</Centered>
+  } else if (mine.kind === 'none') {
+    content = <Centered>No lyrics found for this song.</Centered>
+  } else if (mine.kind === 'instrumental') {
+    content = <Centered big>♪ Instrumental</Centered>
+  } else if (mine.kind === 'plain') {
+    content = (
       <div className="h-full overflow-y-auto py-[20vh] [mask-image:linear-gradient(transparent,black_15%,black_85%,transparent)] no-scrollbar">
         <p className="mb-6 text-xs uppercase tracking-[0.25em] text-white/40">Not time-synced</p>
-        {lyrics.lines.map((line, i) => (
+        {mine.lines.map((line, i) => (
           <p key={i} className="min-h-[1em] text-2xl leading-snug font-bold text-white/75">
             {line}
           </p>
         ))}
       </div>
     )
+  } else {
+    content = <SyncedLyrics lines={mine.lines} now={now} />
   }
-  return <SyncedLyrics lines={lyrics.lines} now={now} />
+  return (
+    <div key={track.uri} className="h-full" style={{ animation: 'fade-in var(--song-transition, 500ms) ease-in-out' }}>
+      {content}
+    </div>
+  )
 }
 
-function SyncedLyrics({ lines, now }: { lines: { time: number; text: string }[]; now: NowPlaying }) {
+function SyncedLyrics({ lines, now }: { lines: Line[]; now: NowPlaying }) {
   const [active, setActive] = useState(-1)
   const boxRef = useRef<HTMLDivElement>(null)
   const lineRefs = useRef<(HTMLParagraphElement | null)[]>([])
@@ -387,7 +438,7 @@ function SyncedLyrics({ lines, now }: { lines: { time: number; text: string }[];
                 seek(line.time)
                 follow()
               }}
-              className="origin-left cursor-pointer py-2.5 text-[2.1rem] leading-tight font-bold transition-[opacity,filter,transform,color] duration-700 ease-out hover:!opacity-90 hover:!blur-none"
+              className={`origin-left cursor-pointer py-2.5 text-[2.1rem] leading-tight font-bold transition-[opacity,filter,transform,color] duration-700 ease-out hover:!opacity-90 hover:!blur-none`}
               style={{
                 // Only nearby lines get a blur (each one costs); far lines just fade out.
                 // While browsing, every line is readable.

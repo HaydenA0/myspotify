@@ -120,8 +120,9 @@ export default function BucketWindow({ onClose }: { onClose: () => void }) {
     }
   }
 
-  // Dragging a selected song carries the whole selection.
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+  // Dragging a selected song carries the whole selection. Songs drag after a
+  // short hold (as in playlists), so a quick drag draws a selection box.
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { delay: 250, tolerance: 5 } }))
   const [dragging, setDragging] = useState<string[] | null>(null)
 
   function onDragStart({ active }: DragStartEvent) {
@@ -204,6 +205,7 @@ export default function BucketWindow({ onClose }: { onClose: () => void }) {
               checking={checking}
               onSongClick={onSongClick}
               onSelectAll={() => setSelected(new Set(songs.map((s) => s.uri)))}
+              onBox={(uris, additive) => setSelected((prev) => new Set([...(additive ? prev : []), ...uris]))}
               onSelectNone={() => setSelected(new Set())}
             />
           </div>
@@ -392,6 +394,87 @@ function PlaylistRow({
   )
 }
 
+// A selection box in the bucket list: press anywhere in it and drag (songs
+// themselves drag only after a hold). Every song the box touches is
+// selected; Ctrl or Shift adds to the selection. Scrolls at the list's edges.
+function useBoxSelect(onBox: (uris: string[], additive: boolean) => void) {
+  const listRef = useRef<HTMLUListElement>(null)
+  const [rect, setRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
+  const justEnded = useRef(false)
+
+  function onPointerDown(e: React.PointerEvent) {
+    const list = listRef.current
+    if (!list || e.pointerType !== 'mouse' || e.button !== 0) return
+    if ((e.target as HTMLElement).closest('button, a, input')) return
+    const additive = e.ctrlKey || e.metaKey || e.shiftKey
+    // In the list's own coordinates (its content scrolls).
+    const at = (x: number, y: number) => {
+      const r = list.getBoundingClientRect()
+      return { x: x - r.left + list.scrollLeft, y: y - r.top + list.scrollTop }
+    }
+    const start = at(e.clientX, e.clientY)
+    const startedAt = { x: e.clientX, y: e.clientY }
+    let pointer = startedAt
+    let active = false
+
+    const update = () => {
+      const p = at(pointer.x, pointer.y)
+      const box = { left: Math.min(start.x, p.x), top: Math.min(start.y, p.y), right: Math.max(start.x, p.x), bottom: Math.max(start.y, p.y) }
+      setRect({ left: box.left, top: box.top, width: box.right - box.left, height: box.bottom - box.top })
+      const listBox = list.getBoundingClientRect()
+      const hits = [...list.querySelectorAll<HTMLElement>('[data-uri]')]
+        .filter((row) => {
+          const r = row.getBoundingClientRect()
+          const top = r.top - listBox.top + list.scrollTop
+          return top < box.bottom && top + r.height > box.top
+        })
+        .map((row) => row.dataset.uri!)
+      onBox(hits, additive)
+    }
+    const scroller = window.setInterval(() => {
+      if (!active) return
+      const r = list.getBoundingClientRect()
+      const dy = pointer.y < r.top + 40 ? -12 : pointer.y > r.bottom - 40 ? 12 : 0
+      if (dy) {
+        list.scrollTop += dy
+        update()
+      }
+    }, 16)
+    const onMove = (ev: PointerEvent) => {
+      pointer = { x: ev.clientX, y: ev.clientY }
+      // Moving right away draws a box; a hold first means a song is being dragged.
+      if (!active && Math.hypot(ev.clientX - startedAt.x, ev.clientY - startedAt.y) > 6) active = true
+      if (active) update()
+    }
+    const onUp = () => {
+      window.clearInterval(scroller)
+      document.removeEventListener('pointermove', onMove)
+      document.removeEventListener('pointerup', onUp)
+      document.removeEventListener('pointercancel', onUp)
+      if (active) {
+        justEnded.current = true
+        setTimeout(() => (justEnded.current = false))
+      }
+      setRect(null)
+    }
+    const holdCheck = window.setTimeout(() => {
+      if (!active) onUp() // held still: the song drag takes over
+    }, 240)
+    document.addEventListener('pointermove', onMove)
+    document.addEventListener('pointerup', () => window.clearTimeout(holdCheck), { once: true })
+    document.addEventListener('pointerup', onUp)
+    document.addEventListener('pointercancel', onUp)
+  }
+
+  // The click that ends a box isn't a click on a song.
+  const swallowClick = (e: React.MouseEvent) => {
+    if (!justEnded.current) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  return { listRef, rect, onPointerDown, swallowClick }
+}
+
 function BucketColumn({
   songs,
   selected,
@@ -400,6 +483,7 @@ function BucketColumn({
   onSongClick,
   onSelectAll,
   onSelectNone,
+  onBox,
 }: {
   songs: BucketSong[]
   selected: Set<string>
@@ -408,7 +492,9 @@ function BucketColumn({
   onSongClick: (e: React.MouseEvent, uri: string) => void
   onSelectAll: () => void
   onSelectNone: () => void
+  onBox: (uris: string[], additive: boolean) => void // songs inside a selection box
 }) {
+  const box = useBoxSelect(onBox)
   return (
     <section className="flex min-h-0 flex-col">
       <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-2">
@@ -438,7 +524,13 @@ function BucketColumn({
           )}
         </div>
       </div>
-      <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3 select-none">
+      <ul
+        ref={box.listRef}
+        onPointerDown={box.onPointerDown}
+        onClickCapture={box.swallowClick}
+        className="relative min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3 select-none"
+      >
+        {box.rect && <span aria-hidden className="pointer-events-none absolute z-10 rounded-sm border border-white/60 bg-white/10" style={box.rect} />}
         {songs.length === 0 ? (
           <p className="px-2 py-8 text-center text-sm text-white/45">
             The bucket is empty. Right-click songs anywhere and choose “Add to bucket”.
@@ -477,6 +569,7 @@ function BucketRow({
   return (
     <li
       ref={setNodeRef}
+      data-uri={song.uri}
       {...attributes}
       {...listeners}
       onClick={onClick}

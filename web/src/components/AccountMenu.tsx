@@ -81,6 +81,16 @@ function SettingsSection() {
           <Slider label="Brightness" value={s.backdropBrightness} min={0} max={100} unit="%" onChange={(v) => updateSettings({ backdropBrightness: v })} />
           <Slider label="Blur" value={s.backdropBlur} min={30} max={180} step={5} unit="px" onChange={(v) => updateSettings({ backdropBlur: v })} />
           <Toggle label="Motion" checked={s.backdropMotion} onChange={(v) => updateSettings({ backdropMotion: v })} />
+          <Slider label="Song change" value={s.songTransition} min={0.5} max={12} step={0.5} unit="s" onChange={(v) => updateSettings({ songTransition: v })} />
+
+          <p className="pt-1 text-[10px] font-bold uppercase tracking-[0.2em] text-white/40">Full player</p>
+          <Toggle label="Move with the beat" checked={s.beatSync} onChange={(v) => updateSettings({ beatSync: v })} />
+          {s.beatSync && (
+            <>
+              <Slider label="Intensity" value={s.beatIntensity} min={10} max={200} step={5} unit="%" onChange={(v) => updateSettings({ beatIntensity: v })} />
+              <Slider label="Beat delay (speakers)" value={s.beatDelay} min={0} max={500} step={10} unit="ms" onChange={(v) => updateSettings({ beatDelay: v })} />
+            </>
+          )}
 
           <p className="pt-1 text-[10px] font-bold uppercase tracking-[0.2em] text-white/40">App</p>
           <Toggle label="Two song columns on wide windows" checked={s.twoColumns} onChange={(v) => updateSettings({ twoColumns: v })} />

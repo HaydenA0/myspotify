@@ -7,6 +7,7 @@ mod musicbrainz;
 mod playback;
 mod soloist;
 mod soloist_link;
+mod beats;
 mod window;
 
 use std::time::Duration;
@@ -77,6 +78,7 @@ async fn main() {
         .merge(soloist)
         .merge(window)
         .merge(soloist_link)
+        .route_service("/api/beats", get(beats::handler).with_state(beats::Beats::new()))
         .fallback_service(frontend);
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "4321".into());

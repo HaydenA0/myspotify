@@ -145,8 +145,9 @@ export function logout() {
 export class SpotifyApiError extends Error {
   readonly status: number
 
-  constructor(status: number, path: string) {
-    super(`Spotify API ${path} failed: ${status}`)
+  // `reason`: Spotify's own message from the error body, when it gives one.
+  constructor(status: number, path: string, reason?: string) {
+    super(`Spotify API ${path} failed: ${status}${reason ? ` (${reason})` : ''}`)
     this.status = status
   }
 }
@@ -322,7 +323,13 @@ async function fetchSpotify<T>(path: string, init?: { method: string; body?: unk
       }
       throw new RateLimitError(path, block(endpoint, retryAfter))
     }
-    if (!res.ok) throw new SpotifyApiError(res.status, path)
+    if (!res.ok) {
+      const reason = await res
+        .json()
+        .then((b: { error?: { message?: string } }) => b?.error?.message)
+        .catch(() => undefined)
+      throw new SpotifyApiError(res.status, path, reason)
+    }
     unblock(endpoint)
     // Commands often answer with an empty body, and some (play, pause) with
     // plain text, so only JSON replies are parsed.

@@ -30,7 +30,7 @@ import { toast } from '../lib/toast'
 import { addToPlaylist, getMe, getMyPlaylists, searchSpotify, type Artist, type Playlist, type Track } from '../spotify'
 import AnalyzeWindow from './AnalyzeWindow'
 import ArtistLink from './ArtistLink'
-import { withoutFeatures } from '../lib/title'
+import { displayTitle, withoutFeatures } from '../lib/title'
 
 export const artistKey = (a: Artist) => a.id ?? a.name
 
@@ -706,7 +706,7 @@ export default function TrackList({
                 ['--glow' as string]: glow,
                 ...(twoColumns && { gridTemplateRows: `repeat(${Math.ceil(shown.length / 2)}, auto)` }),
               }}
-              className={`select-none ${twoColumns ? 'grid grid-flow-col grid-cols-2 gap-x-6' : ''} ${
+              className={`song-colors select-none ${twoColumns ? 'grid grid-flow-col grid-cols-2 gap-x-6' : ''} ${
                 entries.length === 0 ? `min-h-48 rounded-xl border border-dashed transition ${searchDrag || dropTarget ? 'border-white/50 bg-white/5' : 'border-white/15'}` : ''
               }`}
               onClickCapture={(e) => {
@@ -879,7 +879,13 @@ function Row({
         setNodeRef(el)
         rowRef(el)
       }}
-      style={{ transform: CSS.Translate.toString(transform), transition, ...(nowPlaying && !isDragging && glowStyle(nowPlaying, selected)) }}
+      style={{
+        transform: CSS.Translate.toString(transform),
+        // Moving (dnd-kit's); the glow's halo fades with the song change, the
+        // background stays quick (it's also the hover highlight).
+        transition: [transition, 'background-color 150ms', 'box-shadow var(--song-transition, 500ms)'].filter(Boolean).join(', '),
+        ...(nowPlaying && !isDragging && glowStyle(nowPlaying, selected)),
+      }}
       {...attributes}
       {...listeners}
       data-row
@@ -918,7 +924,13 @@ function Row({
           className="truncate font-medium text-white/90 group-hover:text-white"
           style={nowPlaying ? { color: 'color-mix(in srgb, var(--glow) 40%, white)' } : undefined}
         >
-          <Highlight text={withoutFeatures(t.name)} />
+          <Highlight text={displayTitle(t.name).title} />
+          {/* Version words (REMIX, LIVE…) as small tags instead of in the title. */}
+          {displayTitle(t.name).tags.map((tag) => (
+            <span key={tag} className="ml-2 rounded bg-white/10 px-1.5 py-px align-[0.1em] text-[10px] font-bold tracking-[0.15em] text-white/55">
+              {tag}
+            </span>
+          ))}
         </p>
         <p className="truncate text-sm text-white/50"><ArtistLine track={t} /></p>
       </div>

@@ -148,6 +148,11 @@ export async function resumeRun() {
   await playRunAt(segment.catalogue, segment.uris.indexOf(at.uri), undefined, at.position)
 }
 
+// Forget where the run was left (right-click on the resume button).
+export function forgetResume() {
+  write({ resume: null })
+}
+
 // While the run plays, remember the place (song and position).
 export function noteRunPosition(now: NowPlaying) {
   if (!isRunContext(now.context) || !now.track) return

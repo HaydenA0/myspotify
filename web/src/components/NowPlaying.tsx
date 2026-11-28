@@ -5,9 +5,11 @@ import { playingPath } from '../lib/run'
 import { addToBucket } from '../lib/bucket'
 import { toast } from '../lib/toast'
 import { isLoggedIn } from '../auth'
+import CrossfadeImage from './CrossfadeImage'
 import FullPlayer from './FullPlayer'
-import { onOpenFullPlayer } from '../lib/events'
+import { onCloseFullPlayer, onOpenFullPlayer } from '../lib/events'
 import { coverColor } from '../lib/color'
+import { useSongFont } from '../lib/genreFont'
 import type { Track } from '../spotify'
 import { currentPosition, next, previous, seekBy, startPlayer, toggleRepeatOne, togglePlay, useNowPlaying } from '../lib/player'
 import { withoutFeatures } from '../lib/title'
@@ -21,6 +23,7 @@ export default function NowPlaying() {
   const navigate = useNavigate()
   const now = useNowPlaying()
   const { track, paused, repeat, device, context } = now
+  const font = useSongFont(track) // the song's font, as in the full player
   const [accent, setAccent] = useState('rgb(255 255 255)')
   const fill = useRef<HTMLDivElement>(null)
   const [full, setFull] = useState(false)
@@ -35,6 +38,7 @@ export default function NowPlaying() {
   }
   useEffect(() => setFull(false), [pathname]) // e.g. after "Playing from" took you somewhere
   useEffect(() => onOpenFullPlayer(() => setFull(true)), []) // e.g. the home page's now-playing card
+  useEffect(() => onCloseFullPlayer(() => fullRef.current && closeFull()), []) // e.g. H on the home page
   const fullRef = useRef(full)
   fullRef.current = full
 
@@ -144,21 +148,19 @@ export default function NowPlaying() {
           onMouseDown={(e) => e.preventDefault()} // don't take focus, so Space stays play/pause
           aria-label="Open the player"
           // Its own transition group, so it stays put while pages change.
-          className="glass fixed bottom-6 left-1/2 z-40 block [view-transition-name:now-playing] w-[min(26rem,calc(100vw-11rem))] -translate-x-1/2 overflow-hidden rounded-2xl text-left transition hover:brightness-110"
+          className="glass song-colors fixed bottom-6 left-1/2 z-40 block [view-transition-name:now-playing] w-[min(26rem,calc(100vw-11rem))] -translate-x-1/2 overflow-hidden rounded-2xl text-left hover:brightness-110"
           style={{ ['--accent' as string]: accent }}
         >
           <div className="flex items-center gap-3 p-2 pr-4">
-            {track.album.image ? (
-              <img
+            <span className={`size-11 shrink-0 overflow-hidden rounded-lg transition duration-300 ${paused ? 'opacity-50 grayscale' : ''}`}>
+              <CrossfadeImage
                 src={track.album.image}
-                alt=""
-                className={`size-11 shrink-0 rounded-lg object-cover transition duration-300 ${paused ? 'opacity-50 grayscale' : ''}`}
+                className="size-full object-cover"
+                fallback={<span className="grid size-full place-items-center bg-white/10 text-white/30">♪</span>}
               />
-            ) : (
-              <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-white/10 text-white/30">♪</span>
-            )}
+            </span>
             <div className="min-w-0 flex-1">
-              <p className={`truncate text-sm font-bold transition-colors ${paused ? 'text-white/60' : ''}`}>
+              <p className={`truncate text-sm font-bold transition-colors ${paused ? 'text-white/60' : ''}`} style={font}>
                 {/* A span, not a link: the bar itself is a button. */}
                 <span onClick={goToOrigin} className={origin ? 'cursor-pointer hover:underline underline-offset-2' : ''}>
                   {withoutFeatures(track.name)}
@@ -178,7 +180,7 @@ export default function NowPlaying() {
           <div className="h-[3px] bg-white/10">
             <div
               ref={fill}
-              className="h-full transition-colors duration-300"
+              className="song-colors h-full"
               style={{ backgroundColor: paused ? 'rgb(255 255 255 / 0.3)' : accent }}
             />
           </div>

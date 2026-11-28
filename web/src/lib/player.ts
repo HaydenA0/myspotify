@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { describeError, getAccessToken, SpotifyApiError, spotifyCommand, spotifyLive } from '../auth'
 import { catalogueOfContext } from './catalogues'
+import { getSettings } from './settings'
 import { isRunContext, runCatalogueOf } from './run'
 import { coverColor } from './color'
 import { toast } from './toast'
@@ -70,8 +71,22 @@ function blend(s: NowPlaying): NowPlaying {
   return { ...s, track: { ...s.track, album } }
 }
 
+// How long the picture (cover, colors, lyrics) takes to change to a new song:
+// as long as the Song change setting when one song fades into the next, quick
+// when you skipped or picked it (no crossfade then). Read by the views as the
+// CSS variable --song-transition.
+let pickedAt = 0
+const markPicked = () => (pickedAt = Date.now())
+function timeSongChange(from: PlayingTrack | null, to: PlayingTrack | null) {
+  if (!from || !to || from.uri === to.uri) return
+  const ms = Date.now() - pickedAt < 5000 ? 500 : getSettings().songTransition * 1000
+  document.documentElement.style.setProperty('--song-transition', `${ms}ms`)
+}
+
 function set(next: Partial<NowPlaying>) {
+  const before = state.track
   state = blend({ ...state, ...next })
+  timeSongChange(before, state.track)
   listeners.forEach((l) => l())
   keepRepeatOn()
   clearTimeout(saveTimer)
@@ -133,6 +148,7 @@ function isStale(uri: string) {
 }
 
 function switchTo(track: PlayingTrack) {
+  markPicked()
   pending = { uri: track.uri, until: Date.now() + 4000, before: state }
   set({ track, position: 0, at: Date.now(), paused: false })
 }
@@ -540,19 +556,23 @@ export async function togglePlay() {
   })
 }
 
+// A position Spotify accepts: a whole, non-negative number of ms (never NaN).
+const msOrZero = (ms: number) => (Number.isFinite(ms) && ms > 0 ? Math.round(ms) : 0)
+
 // Starts the remembered song where it was, in its playlist/album so the rest
 // follows. Without a device id, on the active device.
 function startRemembered(deviceId?: string) {
   const { track, context } = state
   if (!track) return Promise.resolve()
-  const position_ms = Math.round(currentPosition())
+  const position_ms = msOrZero(currentPosition())
   const query = deviceId ? `?device_id=${deviceId}` : ''
+  // Only playlists and albums can be started at a given song; anything else
+  // (an artist, Liked Songs, a station) gets just the song.
+  const startable = !!context && /^spotify:(playlist|album):/.test(context)
   return spotifyCommand(
     'PUT',
     `/me/player/play${query}`,
-    context && !context.includes(':collection') // Liked Songs can't be started by URI
-      ? { context_uri: context, offset: { uri: track.uri }, position_ms }
-      : { uris: [track.uri], position_ms },
+    startable ? { context_uri: context, offset: { uri: track.uri }, position_ms } : { uris: [track.uri], position_ms },
   ).then(() => deviceId && applyRepeatAfterStart(deviceId))
 }
 
@@ -560,6 +580,7 @@ function startRemembered(deviceId?: string) {
 // playlist/album follows it, on the device from resolveTarget(). With `track`, the bar switches to it
 // right away instead of waiting for Spotify.
 export async function playInContext(contextUri: string, position: number, track?: PlayingTrack, startMs = 0) {
+  markPicked()
   player?.activateElement() // the double-click lets the browser play audio
   const target = await resolveTarget()
   if (!target) return noTarget()
@@ -570,8 +591,8 @@ export async function playInContext(contextUri: string, position: number, track?
   return run(() =>
     spotifyCommand('PUT', `/me/player/play?device_id=${target.id}`, {
       context_uri: contextUri,
-      offset: { position }, // by position, so the right copy of a duplicate plays
-      position_ms: Math.round(startMs),
+      offset: { position: msOrZero(position) }, // by position, so the right copy of a duplicate plays (a whole number ≥ 0)
+      position_ms: msOrZero(startMs),
     }).then(() => applyRepeatAfterStart(target.id)),
   )
 }
@@ -585,13 +606,14 @@ export async function playTrack(track: PlayingTrack, startMs = 0) {
   switchTo(track)
   set({ device: { name: target.name, here: target.here }, context: null, position: startMs })
   return run(() =>
-    spotifyCommand('PUT', `/me/player/play?device_id=${target.id}`, { uris: [track.uri], position_ms: Math.round(startMs) }).then(() =>
+    spotifyCommand('PUT', `/me/player/play?device_id=${target.id}`, { uris: [track.uri], position_ms: msOrZero(startMs) }).then(() =>
       applyRepeatAfterStart(target.id),
     ),
   )
 }
 
 export function next() {
+  markPicked()
   if (localReady()) return run(() => localCommand({ command: 'skip_next' }))
   if (here() && upcoming[0]) switchTo(upcoming[0])
   return run(() => (here() ? player!.nextTrack() : spotifyCommand('POST', '/me/player/next')))
@@ -600,6 +622,7 @@ export function next() {
 // Like Spotify: back to the start of the song, or to the previous song when
 // already near the start.
 export function previous() {
+  markPicked()
   if (currentPosition() > 3000) return seek(0)
   if (localReady()) return run(() => localCommand({ command: 'skip_prev' }))
   if (here() && previousOnes.length) switchTo(previousOnes[previousOnes.length - 1])

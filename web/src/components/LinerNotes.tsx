@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CREDIT_GROUPS, loadCredits, type CreditGroup, type GroupedCredits } from '../lib/credits'
 import { coverPalette, isLight, type Palette } from '../lib/color'
-import { DEFAULT_FONT, fontForGenres, getArtistGenres } from '../lib/genreFont'
+import { DEFAULT_SONG_FONT, fontForGenres, getArtistGenres, type SongFont } from '../lib/genreFont'
 import type { Artist, Track } from '../spotify'
 import ArtistLink from './ArtistLink'
 import { withoutFeatures } from '../lib/title'
@@ -34,7 +34,7 @@ export default function LinerNotes({
   onClose: () => void
 }) {
   const [palette, setPalette] = useState<Palette | null>(null)
-  const [font, setFont] = useState(DEFAULT_FONT)
+  const [font, setFont] = useState<SongFont>(DEFAULT_SONG_FONT)
   const [credits, setCredits] = useState<GroupedCredits | null>(null)
   const [progress, setProgress] = useState({ done: 0, total: 0 })
 
@@ -170,7 +170,7 @@ function CdFace({
   mainArtists: Artist[]
   album: { label?: string; copyright?: string } | null
   palette: Palette | null
-  font: string
+  font: SongFont
   lines: { top: string[]; rest: string[] } | null
 }) {
   const { face, ink } = discTheme(palette)
@@ -287,7 +287,7 @@ function discTheme(palette: Palette | null) {
 
 // One line of text in `font`, shrunk (from maxSize cqw) until it fits its box,
 // since display fonts vary a lot in width.
-function FitText({ children, className, font, maxSize }: { children: React.ReactNode; className: string; font: string; maxSize: number }) {
+function FitText({ children, className, font, maxSize }: { children: React.ReactNode; className: string; font: SongFont; maxSize: number }) {
   const ref = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState(maxSize)
   useLayoutEffect(() => {
@@ -306,7 +306,7 @@ function FitText({ children, className, font, maxSize }: { children: React.React
     <div
       ref={ref}
       className={`flex items-center justify-center overflow-hidden whitespace-nowrap leading-none ${className}`}
-      style={{ fontFamily: `"${font}"`, fontSize: `${size}cqw` }}
+      style={{ ...font, fontSize: `${size}cqw` }}
     >
       <span>{children}</span>
     </div>

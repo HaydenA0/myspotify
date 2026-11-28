@@ -382,9 +382,10 @@ function LockButton({ locked, fromTag, onToggle }: { locked: boolean; fromTag: b
       }
       aria-label={locked ? 'Unlock playlist' : 'Lock playlist'}
       aria-pressed={locked}
-      className={`mt-2 grid size-9 shrink-0 place-items-center rounded-full transition ${fromTag ? 'cursor-default' : 'hover:bg-white/10'} ${
-        locked ? 'text-white' : 'text-white/25 hover:text-white/70'
-      }`}
+      // Hidden until the title row is hovered, like the title's other buttons.
+      className={`mt-2 grid size-9 shrink-0 place-items-center rounded-full opacity-0 transition group-hover/title:opacity-100 focus-visible:opacity-100 ${
+        fromTag ? 'cursor-default' : 'hover:bg-white/10'
+      } ${locked ? 'text-white' : 'text-white/25 hover:text-white/70'}`}
     >
       <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="5" y="11" width="14" height="10" rx="2" />

@@ -145,6 +145,8 @@ export default function GlobalSearch() {
           </svg>
           <input
             autoFocus
+            // The last search comes back selected: type to replace it, or keep it.
+            onFocus={(e) => e.currentTarget.select()}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}

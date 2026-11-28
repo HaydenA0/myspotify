@@ -118,8 +118,28 @@ impl SoloistService {
         println!("Soloist {version} started as \"{DEVICE_NAME}\" (log: cache/soloist/soloist.log)");
         self.set(Status::Running { version }).await;
 
-        let exit = child.wait().await.map_err(|e| e.to_string())?;
-        Err(format!("Soloist stopped ({exit}); see cache/soloist/soloist.log"))
+        // Soloist doesn't retry a failed sign-in (it happens now and then when
+        // Spotify is slow), so it's restarted instead of left without music.
+        let log_path = self.dir.join("soloist.log");
+        let login_failed = async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let log = tokio::fs::read_to_string(&log_path).await.unwrap_or_default();
+                if log.lines().rev().find(|l| l.contains("logged in as") || l.contains("login failed")).is_some_and(|l| l.contains("login failed")) {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            exit = child.wait() => {
+                let exit = exit.map_err(|e| e.to_string())?;
+                Err(format!("Soloist stopped ({exit}); see cache/soloist/soloist.log"))
+            }
+            () = login_failed => {
+                let _ = child.kill().await;
+                Err("Soloist couldn't sign in to Spotify; restarting it".into())
+            }
+        }
     }
 
     /// Pauses Soloist if it's playing and is the active player (so music

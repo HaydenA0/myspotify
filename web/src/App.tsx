@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { createBrowserRouter, Navigate, Outlet, RouterProvider } from 'react-router'
+import { createBrowserRouter, Navigate, Outlet, RouterProvider, ScrollRestoration } from 'react-router'
 import { isLoggedIn } from './auth'
 import AccountCorner from './components/AccountCorner'
 import Bucket from './components/Bucket'
@@ -36,6 +36,8 @@ function LoginRoute() {
 function Root() {
   return (
     <SearchProvider>
+      {/* New pages open at the top; Back returns to where that page was scrolled. */}
+      <ScrollRestoration />
       <Outlet />
       <AccountCorner />
       <RefreshButton />

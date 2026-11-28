@@ -11,6 +11,10 @@ export type Settings = {
   switchToNewTab: boolean // right-click opens a tab and goes to it (else in the background)
   pauseOnClose: boolean // closing the window pauses this computer's player
   cataloguesByArtist: boolean // the catalogues page in artist sections (else one grid)
+  songTransition: number // seconds the picture takes to change when a song fades into the next
+  beatSync: boolean // the full player's background and lyrics move with the beat
+  beatIntensity: number // 0–100
+  beatDelay: number // ms the beats are held back to match the speakers
 }
 
 export const DEFAULTS: Settings = {
@@ -21,6 +25,10 @@ export const DEFAULTS: Settings = {
   switchToNewTab: false,
   pauseOnClose: true,
   cataloguesByArtist: true,
+  songTransition: 4,
+  beatSync: true,
+  beatIntensity: 100,
+  beatDelay: 150,
 }
 
 const KEY = 'settings'

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import BackButton from '../components/BackButton'
+import CrossfadeImage from '../components/CrossfadeImage'
 import { useCatalogues, type Catalogue } from '../lib/catalogues'
 import { coverPalette, isLight } from '../lib/color'
 import { clearRun, playRunFromStart, toggleInRun, useRun } from '../lib/run'
@@ -23,17 +24,7 @@ export default function CataloguesPage() {
 
   return (
     <div className="relative isolate min-h-screen bg-black text-white antialiased">
-      <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-        {hovered && (
-          <img
-            key={hovered}
-            src={hovered}
-            alt=""
-            className="backdrop-wander absolute inset-0 size-full scale-125 object-cover blur-(--backdrop-blur) saturate-150 opacity-[calc(var(--backdrop-opacity)*0.8)] animate-[fade-in_600ms_ease-out]"
-          />
-        )}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-black/50 to-black/80 opacity-(--backdrop-shade)" />
-      </div>
+      <AmbientBackdrop covers={catalogues.map((c) => c.cover).filter((c): c is string => !!c)} hovered={hovered} />
       <BackButton />
 
       <main className="mx-auto max-w-7xl px-4 pt-20 pb-14 sm:px-8 sm:pt-24">
@@ -94,6 +85,31 @@ function ArtistSections({ list, onHover }: { list: Catalogue[]; onHover: (cover:
           </Grid>
         </section>
       )}
+    </div>
+  )
+}
+
+// The albums' colors behind the page, slowly morphing from one cover to the
+// next (every 8 s); a hovered cover takes over, quicker.
+function AmbientBackdrop({ covers, hovered }: { covers: string[]; hovered: string | null }) {
+  const [index, setIndex] = useState(0)
+  useEffect(() => {
+    if (covers.length < 2) return
+    const timer = setInterval(() => setIndex((i) => i + 1), 8000)
+    return () => clearInterval(timer)
+  }, [covers.length])
+  const shown = hovered ?? covers[index % Math.max(covers.length, 1)]
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+      // How long each change takes (CrossfadeImage reads it).
+      style={{ ['--song-transition' as string]: hovered ? '700ms' : '3500ms' }}
+    >
+      <span className="backdrop-wander absolute inset-0 scale-125 opacity-[calc(var(--backdrop-opacity)*0.8)]">
+        <CrossfadeImage src={shown} className="size-full object-cover blur-(--backdrop-blur) saturate-150" />
+      </span>
+      <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-black/50 to-black/80 opacity-(--backdrop-shade)" />
     </div>
   )
 }
@@ -160,7 +176,7 @@ function Grid({ children, center }: { children: React.ReactNode; center?: boolea
 function RunBar() {
   const run = useRun()
   if (!run.order.length) {
-    return <p className="mb-10 text-center text-sm text-white/35">Ctrl+click albums to line them up.</p>
+    return <div className="mb-10" />
   }
   const button = 'grid size-9 place-items-center rounded-full text-white/60 transition hover:bg-white/10 hover:text-white'
   return (

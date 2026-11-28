@@ -44,6 +44,47 @@ a[data-href] {
   cursor: pointer;
 }
 
+/* Song changes: covers blur-crossfade and cover colors glide, over
+   --song-transition (set by lib/player for each change). Colors are
+   registered so the browser can animate them inside gradients and mixes. */
+@property --accent {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(128 128 128);
+}
+@property --glow {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(255 255 255);
+}
+@property --blob-a {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(60 60 60);
+}
+@property --blob-b {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(60 60 60);
+}
+@property --blob-c {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgb(60 60 60);
+}
+@utility song-colors {
+  transition-property: --accent, --glow, --blob-a, --blob-b, --blob-c, background-color, color, box-shadow;
+  transition-duration: var(--song-transition, 500ms);
+  transition-timing-function: ease-in-out;
+}
+/* Covers change by blur and fade only: the size never changes. */
+@keyframes cover-in {
+  from { opacity: 0; filter: blur(14px); }
+}
+@keyframes cover-out {
+  to { opacity: 0; filter: blur(14px); }
+}
+
 @keyframes fade-in {
   from { opacity: 0; }
 }

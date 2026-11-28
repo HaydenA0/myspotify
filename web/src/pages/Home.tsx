@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { AuthError, describeError, logout } from '../auth'
 import ArtistLink from '../components/ArtistLink'
+import CrossfadeImage from '../components/CrossfadeImage'
 import { openFullPlayer } from '../lib/events'
 import { songState } from '../lib/songLink'
 import { playingPath, runPlayingName } from '../lib/run'
+import { useSongFont } from '../lib/genreFont'
 import { displayTitle } from '../lib/title'
 import { hasMixTag } from '../lib/locks'
 import { currentPosition, useNowPlaying } from '../lib/player'
@@ -165,6 +167,16 @@ function NowPlayingCard() {
   const { track, paused, context, repeat } = now
   const [contextName, setContextName] = useState<string | null>(null)
   const [fill, setFill] = useState<HTMLDivElement | null>(null)
+  // The title's width, followed as it changes (song, window size), for the progress line.
+  const font = useSongFont(track) // the song's font, as in the full player
+  const [titleEl, setTitleEl] = useState<HTMLParagraphElement | null>(null)
+  const [titleWidth, setTitleWidth] = useState(0)
+  useEffect(() => {
+    if (!titleEl) return
+    const observer = new ResizeObserver(() => setTitleWidth(titleEl.getBoundingClientRect().width))
+    observer.observe(titleEl)
+    return () => observer.disconnect()
+  }, [titleEl])
 
   const [, kind, contextId] = context?.split(':') ?? []
   useEffect(() => {
@@ -195,21 +207,24 @@ function NowPlayingCard() {
   const { title, tags } = displayTitle(track.name)
 
   return (
-    <section className="mx-auto flex max-w-3xl items-center gap-6 sm:gap-8">
+    // Sized to its content and centered as a whole (cover + text).
+    <section className="mx-auto flex w-fit max-w-3xl items-center gap-6 sm:gap-8">
       <button
         onClick={openFullPlayer}
         aria-label="Open the player"
         className="size-28 shrink-0 overflow-hidden rounded-xl shadow-2xl shadow-black/60 ring-1 ring-white/10 transition hover:scale-[1.03] sm:size-40"
       >
-        {cover ? (
-          <img src={cover} alt="" className={`size-full object-cover transition duration-500 ${paused ? 'brightness-75' : ''}`} />
-        ) : (
-          <span className="grid size-full place-items-center bg-white/10 text-4xl text-white/30">♪</span>
-        )}
+        <span className={`block size-full transition duration-500 ${paused ? 'brightness-75' : ''}`}>
+          <CrossfadeImage
+            src={cover}
+            className="size-full object-cover"
+            fallback={<span className="grid size-full place-items-center bg-white/10 text-4xl text-white/30">♪</span>}
+          />
+        </span>
       </button>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0">
         <div className="flex items-baseline gap-3">
-          <p className="min-w-0 truncate text-3xl font-bold tracking-tight sm:text-4xl">
+          <p ref={setTitleEl} className="min-w-0 truncate text-3xl font-bold tracking-tight sm:text-4xl" style={font}>
             {track.album.id ? (
               <Link
                 to={track.album.catalogue ? `/catalogue/${track.album.catalogue}` : `/album/${track.album.id}`}
@@ -251,7 +266,8 @@ function NowPlayingCard() {
             </Link>
           </p>
         )}
-        <div className="mt-4 h-1 overflow-hidden rounded-full bg-white/10">
+        {/* As long as the title. */}
+        <div className="mt-4 h-1 max-w-full overflow-hidden rounded-full bg-white/10" style={{ width: titleWidth || undefined }}>
           <div ref={setFill} className={`h-full rounded-full transition-colors ${paused ? 'bg-white/30' : 'bg-white/80'}`} />
         </div>
       </div>
