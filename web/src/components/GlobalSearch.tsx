@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { songState } from '../lib/songLink'
+import { isShortSpotifyLink, openSpotifyLink, parseSpotifyLink } from '../lib/spotifyLink'
+import { toast } from '../lib/toast'
 import { useLocation, useNavigate } from 'react-router'
 import { describeError, isLoggedIn } from '../auth'
 import { searchSpotify, type SearchResults } from '../spotify'
 
-type Item = { key: string; to: string; kind: string; name: string; sub: string; image?: string; round?: boolean }
+type Item = { key: string; to: string; uri?: string; kind: string; name: string; sub: string; image?: string; round?: boolean }
 
 // Spotify search, opened with "/" from anywhere: a bar at the top with a
 // preview of the best matches. Arrow keys + Enter, or click, to open one.
@@ -32,11 +35,44 @@ export default function GlobalSearch() {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [enabled])
 
+  // A Spotify link pasted anywhere (not into a text field) opens it.
+  useEffect(() => {
+    if (!enabled) return
+    const onPaste = (e: ClipboardEvent) => {
+      if ((e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) return
+      const text = e.clipboardData?.getData('text') ?? ''
+      const link = parseSpotifyLink(text)
+      if (link) {
+        e.preventDefault()
+        openSpotifyLink(link, navigate)
+      } else if (isShortSpotifyLink(text)) {
+        toast('Short spotify.link links can’t be read here: open it in a browser and copy the full link')
+      }
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }, [enabled, navigate])
+
   useEffect(() => setOpen(false), [location.pathname])
 
   // Search shortly after typing stops, to spare Spotify a request per key.
   const trimmed = query.trim()
+  const pastedLink = parseSpotifyLink(trimmed)
+  // A Spotify link in the search box opens straight away.
   useEffect(() => {
+    if (!pastedLink) return
+    setOpen(false)
+    setQuery('')
+    openSpotifyLink(pastedLink, navigate)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pastedLink?.kind, pastedLink?.id])
+  useEffect(() => {
+    if (pastedLink) return
+    if (isShortSpotifyLink(trimmed)) {
+      setResults(null)
+      setError('short spotify.link links can’t be read here: open it in a browser and copy the full link')
+      return
+    }
     if (trimmed.length < 2) {
       setResults(null)
       setError(null)
@@ -71,7 +107,7 @@ export default function GlobalSearch() {
   function go(item: Item | undefined) {
     if (!item) return
     close()
-    navigate(item.to)
+    navigate(item.to, { viewTransition: true, state: songState(item.uri) })
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -107,7 +143,7 @@ export default function GlobalSearch() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Search songs, artists, albums, playlists"
+            placeholder="Search, or paste a Spotify link"
             className="min-w-0 flex-1 bg-transparent text-lg placeholder:text-white/35 focus:outline-none"
           />
           {loading && <span className="size-4 shrink-0 animate-spin rounded-full border-2 border-white/20 border-t-white/70" />}
@@ -173,6 +209,7 @@ function toSections(r: SearchResults, query: string) {
   const songs: Item[] = r.tracks.map((t) => ({
     key: `t:${t.id}`,
     to: `/album/${t.album.id}`, // songs have no page of their own yet
+    uri: t.uri, // pointed out on the album page
     kind: 'Song',
     name: t.name,
     sub: `${names(t.artists)} · ${t.album.name}`,

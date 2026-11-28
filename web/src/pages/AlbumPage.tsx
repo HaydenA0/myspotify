@@ -10,9 +10,11 @@ export default function AlbumPage() {
     const tracks = await getAlbumTracks(album)
     return {
       title: album.name,
+      contextUri: `spotify:album:${album.id}`,
       cover: album.images[0]?.url,
       tracks,
       showAlbum: false,
+      albumId: album.id,
       album: {
         upc: album.external_ids?.upc,
         title: album.name,

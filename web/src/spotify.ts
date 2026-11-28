@@ -1,4 +1,4 @@
-import { invalidate, SpotifyApiError, spotifyApi, spotifyWrite } from './auth'
+import { invalidate, SpotifyApiError, spotifyApi, spotifyCommand, spotifyLive, spotifyWrite } from './auth'
 import type { SyncOp } from './lib/playlistSync'
 
 export type Image = { url: string; width: number | null; height: number | null }
@@ -27,8 +27,9 @@ export type Track = {
   uri: string // spotify:track:… (or spotify:local:… for local files)
   name: string
   type: 'track' | 'episode'
-  album: { id: string | null; name: string } // id is null for local files
+  album: { id: string | null; name: string; images?: Image[] } // id is null for local files; images only on full tracks
   artists: Artist[]
+  duration_ms?: number
   external_ids?: { isrc?: string } // only on full track objects (playlists, not album lists)
 }
 
@@ -172,6 +173,82 @@ export async function addToPlaylist(playlistId: string, tracks: { uri: string }[
   return uris.length
 }
 
+// A song's ISRC (the industry ID used to match it elsewhere). Album song
+// lists leave it out, so then the full song is fetched (cached for a week).
+export async function getTrackIsrc(track: Track): Promise<string | null> {
+  if (track.external_ids?.isrc) return track.external_ids.isrc
+  if (!track.id) return null // local file
+  const full = await spotifyApi<Track>(`/tracks/${track.id}`)
+  return full.external_ids?.isrc ?? null
+}
+
+// The Spotify song for an ISRC, else by title and artist. MusicBrainz ISRCs
+// can belong to another edition than Spotify's, so it falls back to a field
+// search, then a plain search, accepting only a result whose title and lead
+// artist match. null means "not on Spotify"; errors (e.g. a rate limit) are
+// thrown, not reported as missing.
+export async function findOnSpotify(isrc: string | null, title: string, artist: string): Promise<Track | null> {
+  type Result = { tracks: { items: (Track | null)[] } }
+  const search = async (q: string, limit = 1) =>
+    (await spotifyApi<Result>(`/search?q=${encodeURIComponent(q)}&type=track&limit=${limit}`)).tracks.items.filter(
+      (t): t is Track => !!t,
+    )
+  if (isrc) {
+    const [hit] = await search(`isrc:${isrc}`)
+    if (hit) return hit
+  }
+  const simplify = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/\s*[([].*?[)\]]/g, '') // "(Remastered)", "[Live]"
+      .replace(/\s+-\s+.*$/, '') // " - 2011 Remaster"
+      .replace(/[^\p{L}\p{N}]+/gu, '')
+  const baseTitle = title.replace(/\s*[([].*?[)\]]/g, '').replace(/"/g, '').trim()
+  const lead = artist.split(/\s+(?:&|feat\.?|ft\.|x|with|vs\.?)\s+|,\s*/i)[0].replace(/"/g, '').trim()
+  // The lead artist, or the whole credit for names with "&" in them ("Years & Years").
+  const artistNames = new Set([simplify(lead), simplify(artist)])
+  const matches = (t: Track) => simplify(t.name) === simplify(baseTitle) && t.artists.some((a) => artistNames.has(simplify(a.name)))
+  for (const q of [`track:"${baseTitle}" artist:"${lead}"`, `${baseTitle} ${lead}`]) {
+    const hit = (await search(q, 5)).find(matches)
+    if (hit) return hit
+  }
+  return null
+}
+
+export type SavedAlbum = AlbumSummary & { artists: Artist[] }
+
+// Spotify moved library actions to generic /me/library?uris=… endpoints in
+// 2026; the older per-type ones are tried first and kept as the fallback.
+// Retired ones answer 403 for Development-mode apps (or 404/410).
+const gone = (e: unknown) => e instanceof SpotifyApiError && [403, 404, 410].includes(e.status)
+
+export async function isAlbumSaved(albumId: string): Promise<boolean> {
+  try {
+    return !!(await spotifyLive<boolean[]>(`/me/albums/contains?ids=${albumId}`))?.[0]
+  } catch (e) {
+    if (!gone(e)) throw e
+    return !!(await spotifyLive<boolean[]>(`/me/library/contains?uris=spotify:album:${albumId}`))?.[0]
+  }
+}
+
+// Saves or removes an album; the saved-albums list then reloads.
+export async function setAlbumSaved(albumId: string, saved: boolean) {
+  const method = saved ? 'PUT' : 'DELETE'
+  try {
+    await spotifyCommand(method, `/me/albums?ids=${albumId}`)
+  } catch (e) {
+    if (!gone(e)) throw e
+    await spotifyCommand(method, `/me/library?uris=spotify:album:${albumId}`)
+  }
+  await invalidate((path) => path.startsWith('/me/albums'))
+}
+
+// The albums saved in your library, newest saved first.
+export async function getSavedAlbums() {
+  const items = await getAllPages<{ album: SavedAlbum | null }>('/me/albums?limit=50')
+  return items.map((i) => i.album).filter((a): a is SavedAlbum => !!a)
+}
+
 // Re-read a playlist's songs from Spotify, e.g. after a failed move.
 export function reloadPlaylistSongs(playlistId: string) {
   return invalidate(isPlaylistSongs(playlistId))
@@ -184,6 +261,13 @@ export async function getPlaylistTracks(playlistId: string) {
   try {
     entries = await getAllPages<PlaylistEntry>(`/playlists/${playlistId}/items?limit=50`)
   } catch (e) {
+    // Spotify only lets Development-mode apps list the songs of playlists you
+    // own or collaborate on.
+    if (e instanceof SpotifyApiError && e.status === 403) {
+      throw new Error(
+        "Spotify doesn't let this app list the songs of other people's playlists. Open it in Spotify and add its songs to a playlist of yours, or ask the owner to make you a collaborator.",
+      )
+    }
     // Fall back to the pre-2026 endpoint name.
     if (!(e instanceof SpotifyApiError && e.status === 404)) throw e
     entries = await getAllPages<PlaylistEntry>(`/playlists/${playlistId}/tracks?limit=50`)
@@ -207,8 +291,6 @@ export type ArtistDetails = {
   id: string
   name: string
   images: Image[]
-  // Being withdrawn from Development-mode apps, so it may be missing or null.
-  followers?: { total: number | null }
 }
 
 export type AlbumSummary = {

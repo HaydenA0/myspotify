@@ -2,6 +2,7 @@
 // https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow
 
 import { clearStored, deleteStoredWhere, readStored, writeStored } from './lib/storedResponses'
+import { setOnline } from './lib/online'
 
 // Fired when open pages should re-read their data (fresh data arrived, or a
 // rate-limit block ended).
@@ -21,6 +22,8 @@ const SCOPES = [
   'playlist-read-collaborative',
   'playlist-modify-public', // renaming playlists
   'playlist-modify-private',
+  'user-library-read', // saved albums on the home page
+  'user-library-modify', // saving / removing albums
 ]
 
 const VERIFIER_KEY = 'spotify_code_verifier'
@@ -133,6 +136,8 @@ export async function getAccessToken() {
 export function logout() {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem('playlist_snapshots')
+  localStorage.removeItem('last_playing')
+  localStorage.removeItem('default_device')
   responseCache.clear()
   clearStored() // saved responses include private playlists
 }
@@ -275,6 +280,8 @@ const MAX_RETRY_WAIT_S = 30
 // hits), numbered per page, to see what each page costs.
 const requestCounts = new Map<string, number>()
 function logRequest(path: string, status: number, started: number, retryAfter: string | null) {
+  // The player's routine "what's playing?" checks would drown everything else.
+  if (path === '/me/player' && status < 300) return
   const page = window.location.pathname
   const n = (requestCounts.get(page) ?? 0) + 1
   requestCounts.set(page, n)
@@ -297,7 +304,11 @@ async function fetchSpotify<T>(path: string, init?: { method: string; body?: unk
         ...(init?.body !== undefined && { 'Content-Type': 'application/json' }),
       },
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+    }).catch((e) => {
+      setOnline(false) // the request couldn't get through at all
+      throw e
     })
+    setOnline(true)
     logRequest(`${method === 'GET' ? '' : `${method} `}${path}`, res.status, started, res.headers.get('Retry-After'))
     if (res.status === 401) throw new AuthError(`Spotify API ${path}: 401`)
     if (res.status === 429) {
@@ -313,8 +324,16 @@ async function fetchSpotify<T>(path: string, init?: { method: string; body?: unk
     }
     if (!res.ok) throw new SpotifyApiError(res.status, path)
     unblock(endpoint)
-    const text = await res.text() // writes often answer with an empty body
-    return (text ? JSON.parse(text) : undefined) as T
+    // Commands often answer with an empty body, and some (play, pause) with
+    // plain text, so only JSON replies are parsed.
+    const text = await res.text()
+    const isJson = res.headers.get('Content-Type')?.includes('json')
+    if (!text || !isJson) return undefined as T
+    try {
+      return JSON.parse(text) as T
+    } catch {
+      return undefined as T
+    }
   }
 }
 
@@ -353,6 +372,16 @@ export async function invalidate(match: (path: string) => boolean, { notify = tr
   }
   await deleteStoredWhere(match)
   if (notify) window.dispatchEvent(new Event(DATA_UPDATED_EVENT))
+}
+
+// Live reads that must never be cached (e.g. what's playing right now).
+export function spotifyLive<T>(path: string): Promise<T> {
+  return fetchSpotify<T>(path)
+}
+
+// Commands with no cached data to drop (play, pause, skip, …).
+export function spotifyCommand(method: 'PUT' | 'POST' | 'DELETE', path: string, body?: unknown) {
+  return fetchSpotify<unknown>(path, { method, body })
 }
 
 export function spotifyApi<T>(path: string): Promise<T> {

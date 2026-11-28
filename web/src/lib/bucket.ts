@@ -11,6 +11,7 @@ export type BucketSong = {
   artists: { id: string | null; name: string }[]
   album: { id: string | null; name: string }
   image?: string
+  duration?: number // ms
   addedAt: number
 }
 
@@ -50,6 +51,7 @@ export function addToBucket(tracks: Track[], fallbackImage?: string) {
       artists: t.artists.map((a) => ({ id: a.id, name: a.name })),
       album: { id: t.album.id, name: t.album.name },
       image: (t.album as { images?: { url: string }[] }).images?.at(-1)?.url ?? fallbackImage,
+      duration: t.duration_ms,
       addedAt: now,
     }))
   if (fresh.length) write([...songs, ...fresh])

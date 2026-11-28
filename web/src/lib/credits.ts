@@ -143,3 +143,9 @@ function group(results: TrackCredits[]): GroupedCredits {
     CREDIT_GROUPS.map((g) => [g, [...groups[g].values()].sort((a, b) => b.songs - a.songs || a.name.localeCompare(b.name))]),
   ) as GroupedCredits
 }
+
+// One song's credits, grouped (for the Analyze view).
+export async function creditsForIsrc(isrc: string): Promise<GroupedCredits | null> {
+  const c = await getTrackCredits(isrc)
+  return c?.found ? group([c]) : null
+}

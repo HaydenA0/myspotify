@@ -11,19 +11,24 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core'
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers'
-import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { arrayMove, rectSortingStrategy, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { planSync, type SyncOp } from '../lib/playlistSync'
 import { useMarquee } from '../lib/useMarquee'
-import { Link } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
+import { songState, type SongLinkState } from '../lib/songLink'
+import { useSettings } from '../lib/settings'
 import { describeError } from '../auth'
 import { Highlight, useSearch } from '../search'
 import { addToBucket, useBucket, type BucketSong } from '../lib/bucket'
 import { coverColor } from '../lib/color'
+import { hasMixTag, isLocked, useLocks } from '../lib/locks'
+import { playInContext, useNowPlaying } from '../lib/player'
 import { toast } from '../lib/toast'
 import { addToPlaylist, getMe, getMyPlaylists, type Artist, type Playlist, type Track } from '../spotify'
+import AnalyzeWindow from './AnalyzeWindow'
 import ArtistLink from './ArtistLink'
 
 export const artistKey = (a: Artist) => a.id ?? a.name
@@ -32,21 +37,30 @@ type Entry = { key: string; track: Track }
 
 // Songs of a playlist or album. Songs can always be selected and added to a
 // playlist or the bucket (right-click). With `applyOps` (your own playlists)
-// they can also be reordered and removed, with undo/redo (see SHORTCUTS).
+// they can also be reordered and removed, with undo/redo (keys listed in Shortcuts.tsx).
 export default function TrackList({
   tracks,
   showAlbum,
   cover,
+  contextUri,
   applyOps,
   onEditFailed,
+  pageActions,
 }: {
   tracks: Track[]
   showAlbum: boolean
+  contextUri?: string // spotify:playlist:… / spotify:album:…, for double-click to play
   cover?: string // image for bucket entries when a track has none (album pages)
   applyOps?: (ops: SyncOp[]) => Promise<void>
   onEditFailed?: () => void
+  pageActions?: { label: string; onClick: () => void }[] // extra items for the page's right-click menu
 }) {
   const { matches, query } = useSearch()
+  const wide = useMediaQuery('(min-width: 1280px)') // xl: room for two song columns
+  const twoColumnsOn = useSettings().twoColumns
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [flashing, setFlashing] = useState<string | null>(null) // row key
   // Stable keys (a playlist can contain the same song twice).
   const [entries, setEntries] = useState<Entry[]>([])
   const entriesRef = useRef(entries)
@@ -178,9 +192,9 @@ export default function TrackList({
     cursor.current = key
   }
 
-  const [showHelp, setShowHelp] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [pageMenu, setPageMenu] = useState<{ x: number; y: number } | null>(null)
+  const [analyzing, setAnalyzing] = useState<Track | null>(null) // the song in the Analyze window
 
   // "Pull from bucket": a panel of bucket songs to drag into the playlist.
   const bucket = useBucket()
@@ -190,10 +204,14 @@ export default function TrackList({
   const fromBucket = useRef<string[] | null>(null) // URIs being dragged in from the panel
   const listRef = useRef<HTMLOListElement>(null)
   const inPlaylist = new Set(entries.map((e) => e.track.uri))
+  useEffect(() => {
+    if (!applyOps) setPullOpen(false) // e.g. the playlist was just locked
+  }, [applyOps])
 
   // Right-click on the page outside a song: the page menu (own playlists only).
+  const hasPageMenu = !!applyOps || !!pageActions?.length
   useEffect(() => {
-    if (!applyOps) return
+    if (!hasPageMenu) return
     const onContextMenu = (e: MouseEvent) => {
       const target = e.target as HTMLElement
       if (target.closest('[data-row], [data-modal], [role="dialog"], [role="menu"], input, textarea, a')) return
@@ -202,7 +220,14 @@ export default function TrackList({
     }
     document.addEventListener('contextmenu', onContextMenu)
     return () => document.removeEventListener('contextmenu', onContextMenu)
-  }, [applyOps])
+  }, [hasPageMenu])
+  // The playing song, and its cover's color for the row's glow.
+  const now = useNowPlaying()
+  const [glow, setGlow] = useState('rgb(255 255 255)')
+  useEffect(() => {
+    if (now.track?.album.image) coverColor(now.track.album.image).then(setGlow)
+  }, [now.track?.album.image])
+
   // The cover's color tints the right-click menu.
   const [accent, setAccent] = useState<string>()
   useEffect(() => {
@@ -213,6 +238,7 @@ export default function TrackList({
   const selectedTracks = () => entriesRef.current.filter((e) => selected.has(e.key)).map((e) => e.track)
 
   async function addSelectionToPlaylist(playlist: Playlist) {
+    if (isLocked(playlist)) return toast(`${playlist.name} is locked`)
     const tracks = selectedTracks()
     try {
       const added = await addToPlaylist(playlist.id, tracks)
@@ -239,6 +265,28 @@ export default function TrackList({
   }
   const rowRefs = useRef(new Map<string, HTMLLIElement>())
 
+  // Plays the song at `index` in this playlist/album (double-click, Enter).
+  function playAt(index: number) {
+    const entry = entriesRef.current[index]
+    if (!contextUri || !entry) return
+    playInContext(contextUri, index, {
+      uri: entry.track.uri,
+      name: entry.track.name,
+      artists: entry.track.artists,
+      album: {
+        id: entry.track.album.id,
+        name: entry.track.album.name,
+        image: entry.track.album.images?.at(-1)?.url ?? cover,
+        imageLarge: entry.track.album.images?.[0]?.url ?? cover,
+      },
+      duration: entry.track.duration_ms ?? 0,
+    })
+  }
+  const playAtRef = useRef(playAt)
+  playAtRef.current = playAt
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement
@@ -254,8 +302,18 @@ export default function TrackList({
         e.preventDefault()
         return setSelected(new Set(list.map((en) => en.key)))
       }
-      if (e.key === '?') return setShowHelp((s) => !s)
-      if (e.key === 'Escape') return setShowHelp(false), setSelected(new Set()), setPullOpen(false)
+      if (e.key === 'Escape') return setSelected(new Set()), setPullOpen(false)
+      // Enter plays the selected song (the one ↑ ↓ last moved to, else the first selected).
+      if (e.key === 'Enter' && !mod && !e.altKey && !e.shiftKey) {
+        if (target.closest('button, a, [role="menuitem"]')) return // Enter activates those
+        const chosen = selectedRef.current
+        const at = chosen.has(cursor.current ?? '')
+          ? list.findIndex((en) => en.key === cursor.current)
+          : list.findIndex((en) => chosen.has(en.key))
+        if (at === -1) return
+        e.preventDefault()
+        return playAtRef.current(at)
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && canEdit) return e.preventDefault(), removeSelection()
 
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -385,6 +443,28 @@ export default function TrackList({
     }
   }
 
+  // Arrived from a link to one of these songs: scroll to it and flash it.
+  // Once per visit (location.key), as soon as the songs are there.
+  const highlight = (location.state as SongLinkState | null)?.highlight
+  const flashedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!highlight || flashedFor.current === location.key) return
+    const entry = entries.find((e) => e.track.uri === highlight)
+    if (!entry) return
+    flashedFor.current = location.key
+    setFlashing(entry.key)
+    // Selected too, so Enter plays it.
+    setSelected(new Set([entry.key]))
+    anchor.current = cursor.current = entry.key
+    // After the page transition has settled.
+    const scroll = setTimeout(() => rowRefs.current.get(entry.key)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150)
+    const done = setTimeout(() => setFlashing(null), 2000)
+    return () => {
+      clearTimeout(scroll)
+      clearTimeout(done)
+    }
+  }, [highlight, location.key, entries])
+
   if (tracks.length === 0 && entries.length === 0) {
     return <p className="text-center text-white/50">No songs here.</p>
   }
@@ -393,6 +473,7 @@ export default function TrackList({
     .map((entry, i) => ({ entry, i }))
     .filter(({ entry: { track: t } }) => matches(t.name, t.album.name, ...t.artists.map((a) => a.name)))
   const carried = dragging && selected.has(dragging) ? selected.size - 1 : 0
+  const twoColumns = wide && twoColumnsOn && shown.length >= 6
   // Whether the selection is one unbroken run (Shift+drag can then move it).
   const selectedAt = entries.flatMap((e, i) => (selected.has(e.key) ? [i] : []))
   const contiguous = selectedAt.length > 0 && selectedAt[selectedAt.length - 1] - selectedAt[0] + 1 === selectedAt.length
@@ -407,7 +488,8 @@ export default function TrackList({
           sensors={sensors}
           collisionDetection={closestCenter}
           // Reordering stays vertical; songs from the bucket panel move freely.
-          modifiers={dragging?.startsWith('bucket:') ? [] : [restrictToVerticalAxis]}
+          // In two columns, songs can move across, so no axis lock there.
+          modifiers={dragging?.startsWith('bucket:') || twoColumns ? [] : [restrictToVerticalAxis]}
           onDragStart={onDragStart}
           onDragMove={onDragMove}
           onDragCancel={() => {
@@ -417,12 +499,17 @@ export default function TrackList({
           }}
           onDragEnd={onDragEnd}
         >
-          <SortableContext items={shown.map(({ entry }) => entry.key)} strategy={verticalListSortingStrategy}>
+          <SortableContext items={shown.map(({ entry }) => entry.key)} strategy={twoColumns ? rectSortingStrategy : verticalListSortingStrategy}>
             {/* Swallow the click that ends a drag or a box, so it doesn't follow a link. */}
             <ol
               ref={listRef}
               data-contiguous={contiguous}
-              className="select-none"
+              // Two columns on wide screens, read down the left then the right.
+              style={{
+                ['--glow' as string]: glow,
+                ...(twoColumns && { gridTemplateRows: `repeat(${Math.ceil(shown.length / 2)}, auto)` }),
+              }}
+              className={`select-none ${twoColumns ? 'grid grid-flow-col grid-cols-2 gap-x-6' : ''}`}
               onClickCapture={(e) => {
                 if (justDragged.current || marquee.justEnded.current) {
                   e.preventDefault()
@@ -440,7 +527,10 @@ export default function TrackList({
                   selected={selected.has(entry.key)}
                   carried={entry.key === dragging ? carried : 0}
                   dropLine={dropTarget?.key === entry.key ? (dropTarget.after ? 'after' : 'before') : null}
+                  nowPlaying={entry.track.uri === now.track?.uri ? (now.paused ? 'paused' : 'playing') : null}
+                  flash={entry.key === flashing}
                   onClick={(e) => onRowClick(e, entry.key)}
+                  onDoubleClick={contextUri ? () => playAt(i) : undefined}
                   onContextMenu={(e) => onRowContextMenu(e, entry.key)}
                   rowRef={(el) => {
                     if (el) rowRefs.current.set(entry.key, el)
@@ -473,7 +563,8 @@ export default function TrackList({
           y={pageMenu.y}
           bucketCount={bucket.length}
           onClose={() => setPageMenu(null)}
-          onPull={() => setPullOpen(true)}
+          onPull={applyOps ? () => setPullOpen(true) : undefined}
+          actions={pageActions ?? []}
         />
       )}
 
@@ -491,7 +582,13 @@ export default function TrackList({
           }}
           onRemove={canEdit ? removeSelection : undefined}
           onPullFromBucket={canEdit && bucket.length ? () => setPullOpen(true) : undefined}
-          onAnalyze={() => console.info('Analyze: not implemented yet', selectedTracks())}
+          onAnalyze={() => setAnalyzing(selectedTracks()[0] ?? null)}
+          // Not on album pages (that's where you are). The song is pointed out there.
+          onGoToAlbum={(() => {
+            const t = selectedTracks()[0]
+            if (!showAlbum || selected.size !== 1 || !t?.album.id) return undefined
+            return () => navigate(`/album/${t.album.id}`, { viewTransition: true, state: songState(t.uri) })
+          })()}
         />
       )}
       {marquee.box &&
@@ -502,9 +599,22 @@ export default function TrackList({
           />,
           document.body,
         )}
-      {showHelp && <ShortcutHelp onClose={() => setShowHelp(false)} />}
+      {analyzing && <AnalyzeWindow track={analyzing} cover={cover} onClose={() => setAnalyzing(null)} />}
     </>
   )
+}
+
+// A soft halo in the playing song's cover color (--glow, set on the list);
+// just a faint tint while paused. A selected row keeps its selection color.
+function glowStyle(state: 'playing' | 'paused', selected: boolean): React.CSSProperties {
+  const tint = selected ? {} : { backgroundColor: `color-mix(in srgb, var(--glow) ${state === 'playing' ? 12 : 7}%, transparent)` }
+  return state === 'playing'
+    ? {
+        ...tint,
+        boxShadow:
+          'inset 0 0 0 1px color-mix(in srgb, var(--glow) 30%, transparent), 0 0 24px -6px color-mix(in srgb, var(--glow) 55%, transparent)',
+      }
+    : tint
 }
 
 function Row({
@@ -515,7 +625,10 @@ function Row({
   selected,
   carried,
   dropLine,
+  nowPlaying,
+  flash,
   onClick,
+  onDoubleClick,
   onContextMenu,
   rowRef,
 }: {
@@ -526,7 +639,10 @@ function Row({
   selected: boolean
   carried: number // other selected songs moving along with this one
   dropLine: 'before' | 'after' | null // where songs from the bucket would land
+  nowPlaying: 'playing' | 'paused' | null // this is the song playing right now
+  flash: boolean // pointed out after a link to it
   onClick: (e: React.MouseEvent) => void
+  onDoubleClick?: () => void
   onContextMenu: (e: React.MouseEvent) => void
   rowRef: (el: HTMLLIElement | null) => void
 }) {
@@ -541,13 +657,14 @@ function Row({
         setNodeRef(el)
         rowRef(el)
       }}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
+      style={{ transform: CSS.Translate.toString(transform), transition, ...(nowPlaying && !isDragging && glowStyle(nowPlaying, selected)) }}
       {...attributes}
       {...listeners}
       data-row
       data-selected={selected}
       tabIndex={-1} // selection is handled by our own shortcuts
       onClick={onClick}
+      onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onMouseDown={(e) => e.shiftKey && e.preventDefault()} // no text selection on Shift+click
       className={`group relative flex items-center gap-4 rounded-md px-3 py-2 outline-none ${
@@ -556,7 +673,7 @@ function Row({
           : selected
             ? 'bg-white/15'
             : 'transition-colors hover:bg-white/10'
-      } ${isDragging ? 'cursor-grabbing' : ''}`}
+      } ${isDragging ? 'cursor-grabbing' : ''} ${flash ? 'animate-[song-flash_2s_ease-out]' : ''}`}
     >
       <span className="w-6 shrink-0 text-right text-sm tabular-nums text-white/40 group-hover:text-white/70">
         {position}
@@ -575,13 +692,20 @@ function Row({
         </span>
       )}
       <div className="min-w-0 flex-1">
-        <p className="truncate font-medium text-white/90 group-hover:text-white"><Highlight text={t.name} /></p>
+        <p
+          className="truncate font-medium text-white/90 group-hover:text-white"
+          style={nowPlaying ? { color: 'color-mix(in srgb, var(--glow) 40%, white)' } : undefined}
+        >
+          <Highlight text={t.name} />
+        </p>
         <p className="truncate text-sm text-white/50"><ArtistLine track={t} /></p>
       </div>
       {showAlbum &&
         (t.album.id ? (
           <Link
             to={`/album/${t.album.id}`}
+            state={songState(t.uri)}
+            viewTransition
             className="min-w-0 max-w-[40%] truncate text-right text-sm text-white/50 transition hover:text-white hover:underline underline-offset-4"
           >
             <Highlight text={t.album.name} />
@@ -653,6 +777,7 @@ function BucketPanel({
   return createPortal(
     <aside
       data-no-marquee
+      data-escapable
       aria-label="Bucket"
       className="glass fixed top-20 bottom-6 left-4 z-40 flex w-72 flex-col overflow-hidden rounded-2xl animate-[fade-in_150ms_ease-out] sm:left-6"
     >
@@ -757,12 +882,14 @@ function PageMenu({
   bucketCount,
   onClose,
   onPull,
+  actions,
 }: {
   x: number
   y: number
   bucketCount: number
   onClose: () => void
-  onPull: () => void
+  onPull?: () => void // missing when the playlist can't be edited (e.g. locked)
+  actions: { label: string; onClick: () => void }[]
 }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -784,19 +911,30 @@ function PageMenu({
       ref={ref}
       role="menu"
       className="glass fixed z-50 min-w-48 rounded-lg p-1 animate-[fade-in_100ms_ease-out]"
-      style={{ left: Math.min(x, window.innerWidth - 210), top: Math.min(y, window.innerHeight - 60) }}
+      style={{ left: Math.min(x, window.innerWidth - 210), top: Math.min(y, window.innerHeight - 140) }}
     >
-      {bucketCount > 0 ? (
+      {onPull &&
+        (bucketCount > 0 ? (
+          <button
+            role="menuitem"
+            className="glass-hover block w-full rounded px-3 py-1.5 text-left text-sm font-medium transition"
+            onClick={() => (onPull(), onClose())}
+          >
+            Pull from bucket <span className="text-white/45">({bucketCount})</span>
+          </button>
+        ) : (
+          <p className="px-3 py-1.5 text-sm text-white/45">The bucket is empty</p>
+        ))}
+      {actions.map((a) => (
         <button
+          key={a.label}
           role="menuitem"
           className="glass-hover block w-full rounded px-3 py-1.5 text-left text-sm font-medium transition"
-          onClick={() => (onPull(), onClose())}
+          onClick={() => (a.onClick(), onClose())}
         >
-          Pull from bucket <span className="text-white/45">({bucketCount})</span>
+          {a.label}
         </button>
-      ) : (
-        <p className="px-3 py-1.5 text-sm text-white/45">The bucket is empty</p>
-      )}
+      ))}
     </div>,
     document.body,
   )
@@ -816,6 +954,7 @@ function SelectionMenu({
   onRemove,
   onPullFromBucket,
   onAnalyze,
+  onGoToAlbum,
 }: {
   x: number
   y: number
@@ -827,6 +966,7 @@ function SelectionMenu({
   onRemove?: () => void // only on your own playlists
   onPullFromBucket?: () => void
   onAnalyze: () => void
+  onGoToAlbum?: () => void // one song, outside its album
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: x, top: y })
@@ -886,6 +1026,11 @@ function SelectionMenu({
       <button role="menuitem" className={item} onClick={() => (onAnalyze(), onClose())}>
         Analyze
       </button>
+      {onGoToAlbum && (
+        <button role="menuitem" className={item} onClick={() => (onGoToAlbum(), onClose())}>
+          Go to album
+        </button>
+      )}
       {picking && (
         <PlaylistPicker
           // Beside the menu, on whichever side has room.
@@ -900,6 +1045,7 @@ function SelectionMenu({
 
 // Your playlists, filterable, for "Add to playlist".
 function PlaylistPicker({ side, onPick }: { side: 'left' | 'right'; onPick: (p: Playlist) => void }) {
+  const locks = useLocks()
   const [playlists, setPlaylists] = useState<Playlist[] | null>(null)
   const [filter, setFilter] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -939,8 +1085,10 @@ function PlaylistPicker({ side, onPick }: { side: 'left' | 'right'; onPick: (p: 
             <button
               key={p.id}
               role="menuitem"
+              disabled={locks.has(p.id) || hasMixTag(p.description)}
+              title={hasMixTag(p.description) ? 'Mix (#mix): locked' : locks.has(p.id) ? 'Locked playlist' : undefined}
               onClick={() => onPick(p)}
-              className="glass-hover flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm font-medium transition"
+              className="glass-hover flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm font-medium transition disabled:pointer-events-none disabled:opacity-40"
             >
               {p.images?.at(-1)?.url ? (
                 <img src={p.images.at(-1)!.url} alt="" className="size-7 shrink-0 rounded-sm object-cover" />
@@ -948,6 +1096,7 @@ function PlaylistPicker({ side, onPick }: { side: 'left' | 'right'; onPick: (p: 
                 <span className="grid size-7 shrink-0 place-items-center rounded-sm bg-white/10 text-white/40">♪</span>
               )}
               <span className="truncate">{p.name}</span>
+              {(locks.has(p.id) || hasMixTag(p.description)) && <span className="ml-auto shrink-0 text-xs">🔒</span>}
             </button>
           ))
         )}
@@ -956,46 +1105,15 @@ function PlaylistPicker({ side, onPick }: { side: 'left' | 'right'; onPick: (p: 
   )
 }
 
-const SHORTCUTS: [string, string][] = [
-  ['Hold a song, then drag', 'Move it (and the rest of the selection)'],
-  ['Drag across songs', 'Select them with a box'],
-  ['Click / ↑ ↓', 'Select a song'],
-  ['Ctrl + click', 'Add to / remove from selection'],
-  ['Shift + click / ↑ ↓', 'Select a range'],
-  ['Ctrl + A', 'Select all'],
-  ['Shift + drag a selected run', 'Move it right away'],
-  ['Alt + ↑ ↓', 'Move the selection'],
-  ['Alt + Home / End', 'Move it to the top / bottom'],
-  ['Delete', 'Remove the selection'],
-  ['Right-click a song', 'Add to a playlist or the bucket'],
-  ['Right-click the page', 'Pull songs in from the bucket'],
-  ['Ctrl + Z', 'Undo'],
-  ['Ctrl + Shift + Z / Ctrl + Y', 'Redo'],
-  ['/', 'Search Spotify'],
-  ['Ctrl + F', 'Search this page'],
-  ['Esc', 'Deselect / close'],
-  ['?', 'Show these shortcuts'],
-]
-
-function ShortcutHelp({ onClose }: { onClose: () => void }) {
-  return (
-    <div onClick={onClose} className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm animate-[fade-in_150ms_ease-out]">
-      <div
-        role="dialog"
-        aria-label="Keyboard shortcuts"
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-xl bg-neutral-950 p-6 ring-1 ring-white/10"
-      >
-        <h2 className="mb-4 text-lg font-bold">Shortcuts</h2>
-        <dl className="space-y-2.5 text-sm">
-          {SHORTCUTS.map(([keys, action]) => (
-            <div key={keys} className="flex items-center justify-between gap-4">
-              <dt className="text-white/60">{action}</dt>
-              <dd className="rounded bg-white/10 px-2 py-0.5 font-mono text-xs text-white/90">{keys}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    </div>
-  )
+// Whether a CSS media query matches, following changes (e.g. window resizes).
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const list = window.matchMedia(query)
+    const update = () => setMatches(list.matches)
+    update()
+    list.addEventListener('change', update)
+    return () => list.removeEventListener('change', update)
+  }, [query])
+  return matches
 }

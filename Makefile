@@ -3,7 +3,10 @@ URL  := http://127.0.0.1:$(PORT)
 
 .PHONY: run build web clean
 
+# For development. Stops the installed service (install.py) first, since it
+# holds the same port; start it again with: systemctl --user start myspotify
 run: .env build
+	-@systemctl --user stop myspotify 2>/dev/null; true
 	-@fuser -k $(PORT)/tcp 2>/dev/null; true
 	@PORT=$(PORT) cargo run --release & \
 	  until curl -s $(URL)/api/hello >/dev/null; do sleep 0.2; done; \

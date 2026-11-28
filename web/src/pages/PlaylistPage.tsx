@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 import { useParams } from 'react-router'
 import CollectionPage from '../components/CollectionPage'
+import { hasMixTag } from '../lib/locks'
 import type { SyncOp } from '../lib/playlistSync'
 import {
   applyPlaylistOps,
@@ -22,6 +23,10 @@ export default function PlaylistPage() {
     const tracks = await getPlaylistTracks(id!)
     return {
       title: playlist.name,
+      contextUri: `spotify:playlist:${id}`,
+      playlistId: id,
+      own: playlist.owner.id === me.id,
+      mix: hasMixTag(playlist.description),
       cover: playlist.images?.[0]?.url,
       tracks,
       showAlbum: true,

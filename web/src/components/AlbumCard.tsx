@@ -34,6 +34,7 @@ export default function AlbumCard({
   return (
     <Link
       to={`/album/${album.id}`}
+      viewTransition
       onMouseEnter={() => onHoverChange?.(true)}
       onMouseLeave={() => onHoverChange?.(false)}
       onFocus={() => onHoverChange?.(true)}
@@ -68,7 +69,13 @@ export default function AlbumCard({
         {/* The sleeve. */}
         <div className="relative size-full overflow-hidden rounded-md bg-neutral-900 shadow-lg shadow-black/50 ring-1 ring-white/10 transition group-hover:ring-white/40">
           {cover ? (
-            <img src={cover} alt="" loading="lazy" className="size-full object-cover" />
+            <img
+              src={cover}
+              alt=""
+              loading="lazy"
+              className="size-full object-cover"
+              style={{ viewTransitionName: `cover-${album.id}` }} // morphs into the album page's cover
+            />
           ) : (
             <div className="grid size-full place-items-center text-4xl text-neutral-700">♪</div>
           )}

@@ -3,9 +3,10 @@ export type Palette = {
   rgb: [number, number, number]
   brightness: number // the whole cover's average luminance, 0..1
   vividness: number // the accent's saturation, 0..1
+  colors: string[] // the cover's strongest colors (up to 3), best first
 }
 
-const FALLBACK: Palette = { accent: 'rgb(115 115 115)', rgb: [115, 115, 115], brightness: 0.45, vividness: 0 }
+const FALLBACK: Palette = { accent: 'rgb(115 115 115)', rgb: [115, 115, 115], brightness: 0.45, vividness: 0, colors: ['rgb(115 115 115)'] }
 const cache = new Map<string, Promise<Palette>>()
 
 const luminance = (r: number, g: number, b: number) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
@@ -50,12 +51,13 @@ export function coverPalette(url: string): Promise<Palette> {
           sum.b += pb * weight
           sum.weight += weight
         }
-        const top = sums.reduce((best, s) => (s.weight > best.weight ? s : best))
-        const rgb: [number, number, number] = [
-          Math.round(top.r / top.weight),
-          Math.round(top.g / top.weight),
-          Math.round(top.b / top.weight),
-        ]
+        const avg = (s: (typeof sums)[number]) =>
+          [Math.round(s.r / s.weight), Math.round(s.g / s.weight), Math.round(s.b / s.weight)] as [number, number, number]
+        const ranked = sums.filter((s) => s.weight > 0).sort((a, b) => b.weight - a.weight)
+        const rgb = avg(ranked[0])
+        // Greys only count when there aren't enough real colors.
+        const colored = ranked.filter((s) => s !== sums[BUCKETS])
+        const colors = (colored.length >= 2 ? colored : ranked).slice(0, 3).map((s) => `rgb(${avg(s).join(' ')})`)
         const max = Math.max(...rgb)
         const min = Math.min(...rgb)
         resolve({
@@ -63,6 +65,7 @@ export function coverPalette(url: string): Promise<Palette> {
           rgb,
           brightness: lum / (data.length / 4),
           vividness: max === 0 ? 0 : (max - min) / max,
+          colors,
         })
       }
       img.onerror = () => resolve(FALLBACK)

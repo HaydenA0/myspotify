@@ -1,17 +1,13 @@
 import { useNavigate } from 'react-router'
+import { goBack } from '../lib/tabs'
 
-// Goes back where we came from (e.g. album -> playlist); home if opened directly.
+// Goes back where we came from in this tab (e.g. album -> playlist); see goBack.
 export default function BackButton() {
   const navigate = useNavigate()
 
-  function goBack() {
-    if ((window.history.state?.idx ?? 0) > 0) navigate(-1)
-    else navigate('/')
-  }
-
   return (
     <button
-      onClick={goBack}
+      onClick={() => goBack(navigate)}
       aria-label="Back"
       className="fixed top-4 left-4 sm:top-6 sm:left-6 z-30 grid size-9 place-items-center rounded-full text-white/60 transition hover:bg-white/10 hover:text-white"
     >

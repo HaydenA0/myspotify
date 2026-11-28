@@ -5,9 +5,20 @@ edition = "2024"
 
 [dependencies]
 axum = "0.8.9"
+base64 = "0.23.1"
 dotenvy = "0.15.7"
-reqwest = { version = "0.13.5", features = ["json", "query"] }
+env_logger = "0.11.12"
+hex = "0.4.3"
+libc = "0.2.191"
+librespot-core = { version = "0.8", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-metadata = { version = "0.8", default-features = false }
+rand = "0.8"
+reqwest = { version = "0.13.5", features = ["json", "query", "form"] }
+rustls = "0.23"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.11.2"
+futures-util = "0.3"
+tokio-tungstenite = "0.28"
 tokio = { version = "1.54.1", features = ["full"] }
 tower-http = { version = "0.7.1", features = ["fs"] }

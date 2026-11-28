@@ -1,11 +1,11 @@
 import { createPortal } from 'react-dom'
 import { useToasts } from '../lib/toast'
 
-// Shows toast() messages at the bottom center.
+// Shows toast() messages near the bottom center, above the now-playing bar.
 export default function Toaster() {
   const toasts = useToasts()
   return createPortal(
-    <div aria-live="polite" className="pointer-events-none fixed bottom-6 left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2">
+    <div aria-live="polite" className="pointer-events-none fixed bottom-28 left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2">
       {toasts.map((t) => (
         <div
           key={t.id}

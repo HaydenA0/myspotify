@@ -8,6 +8,7 @@ export default function ArtistLink({ artist, className = '' }: { artist: Artist;
   return (
     <Link
       to={`/artist/${artist.id}`}
+      viewTransition
       // Start the (sometimes slow) banner lookup before the click lands.
       onMouseEnter={() => getArtistImages({ id: artist.id!, name: artist.name })}
       className={`transition hover:text-white hover:underline underline-offset-4 ${className}`}

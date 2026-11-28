@@ -60,7 +60,7 @@ export function SearchProvider({ children }: { children: ReactNode }) {
       {children}
       {open && enabled && (
         // Left of the account avatar, which lives in the top-right corner.
-        <div className="fixed top-4 right-16 z-40 sm:top-6 sm:right-20">
+        <div data-escapable className="fixed top-4 right-16 z-40 sm:top-6 sm:right-20">
           <div className="flex w-72 max-w-[calc(100vw-6rem)] items-center gap-2 rounded-full bg-white/10 px-4 py-2 ring-1 ring-white/20 backdrop-blur-xl animate-[fade-in_150ms_ease-out]">
             <svg viewBox="0 0 24 24" className="size-4 shrink-0 text-white/50" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
               <circle cx="11" cy="11" r="7" />

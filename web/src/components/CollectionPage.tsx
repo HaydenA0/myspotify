@@ -4,21 +4,28 @@ import { useNavigate } from 'react-router'
 import { AuthError, describeError, logout } from '../auth'
 import { useSearch } from '../search'
 import ArtistLink from './ArtistLink'
+import { toggleLock, useLocks } from '../lib/locks'
+import { toast } from '../lib/toast'
 import LinerNotes from './LinerNotes'
 import TrackList, { artistKey } from './TrackList'
 import BackButton from './BackButton'
 import type { SyncOp } from '../lib/playlistSync'
-import { groupArtists, type Track } from '../spotify'
+import { groupArtists, isAlbumSaved, setAlbumSaved, type Track } from '../spotify'
 
 export type Collection = {
   title: string
+  contextUri?: string // spotify:playlist:… / spotify:album:…, to play songs in it
   // For albums: what the credits lookup needs to find the album on MusicBrainz.
   album?: { upc?: string; title: string; artist?: string; label?: string; copyright?: string }
   cover?: string
   tracks: Track[]
   showAlbum: boolean // false on album pages, where every row has the same album
   rename?: (title: string) => Promise<void> // makes the title editable (own playlists)
+  albumId?: string // album pages: offer saving it to / removing it from the library
   applyOps?: (ops: SyncOp[]) => Promise<void> // makes songs editable (own playlists)
+  playlistId?: string
+  own?: boolean // your own playlist: can be locked
+  mix?: boolean // tagged #mix in its Spotify description: always locked
   onEditFailed?: () => void
 }
 
@@ -29,6 +36,17 @@ export default function CollectionPage({ load }: { load: () => Promise<Collectio
   const [collection, setCollection] = useState<Collection | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notesOpen, setNotesOpen] = useState(false)
+  const locks = useLocks()
+  const mix = !!collection?.mix
+  const locked = mix || (!!collection?.playlistId && locks.has(collection.playlistId))
+
+  // Right-click on the page (own playlists): lock / unlock.
+  const pageActions =
+    collection?.own && collection.playlistId
+      ? mix
+        ? [{ label: 'Locked by #mix tag', onClick: () => {} }]
+        : [{ label: locked ? 'Unlock playlist' : 'Lock playlist', onClick: () => toggleLock(collection.playlistId!) }]
+      : undefined
 
   const version = useDataVersion()
   const loadedFor = useRef<typeof load | null>(null)
@@ -68,7 +86,7 @@ export default function CollectionPage({ load }: { load: () => Promise<Collectio
 
       <BackButton />
 
-      <main className="mx-auto max-w-6xl px-4 sm:px-8 pt-20 pb-14 sm:pt-24">
+      <main className="mx-auto max-w-6xl px-4 sm:px-8 pt-20 pb-14 sm:pt-24 xl:max-w-[96rem]">
         {error ? (
           <p className="text-center text-neutral-400">Couldn't load this page: {error}</p>
         ) : collection === null ? (
@@ -76,16 +94,40 @@ export default function CollectionPage({ load }: { load: () => Promise<Collectio
         ) : (
           <div className="flex flex-col-reverse gap-12 lg:grid lg:grid-cols-[1fr_20rem] lg:items-start lg:gap-16">
             <section>
-              <EditableTitle title={collection.title} rename={collection.rename} />
+              <div className="group/title flex items-start gap-1">
+                <div className="min-w-0 flex-1">
+                  <EditableTitle title={collection.title} rename={collection.rename} />
+                </div>
+                {collection.albumId && <SaveAlbumButton albumId={collection.albumId} />}
+                {mix && (
+                  <span
+                    title="Tagged #mix in its Spotify description"
+                    className="mt-3.5 shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold tracking-[0.2em] text-white/80"
+                  >
+                    MIX
+                  </span>
+                )}
+                {collection.own && collection.playlistId && (
+                  <LockButton locked={locked} fromTag={mix} onToggle={() => toggleLock(collection.playlistId!)} />
+                )}
+              </div>
               <TrackList
                 tracks={collection.tracks}
                 showAlbum={collection.showAlbum}
                 cover={collection.cover}
-                applyOps={collection.applyOps}
+                contextUri={collection.contextUri}
+                applyOps={locked ? undefined : collection.applyOps}
                 onEditFailed={collection.onEditFailed}
+                pageActions={pageActions}
               />
             </section>
-            <CollectionInfo cover={collection.cover} tracks={collection.tracks} onCoverClick={() => setNotesOpen(true)} />
+            <CollectionInfo
+              cover={collection.cover}
+              // Same name as the cover on the page we came from, so it morphs.
+              coverName={collection.contextUri ? `cover-${collection.contextUri.split(':')[2]}` : undefined}
+              tracks={collection.tracks}
+              onCoverClick={() => setNotesOpen(true)}
+            />
           </div>
         )}
       </main>
@@ -121,10 +163,84 @@ function CoverBackdrop({ url }: { url?: string }) {
         src={url}
         alt=""
         onLoad={() => setLoaded(true)}
-        className={`size-full scale-125 object-cover blur-[100px] saturate-150 transition-opacity duration-1000 ${loaded ? 'opacity-70' : 'opacity-0'}`}
+        className={`backdrop-wander size-full scale-125 object-cover blur-(--backdrop-blur) saturate-150 transition-opacity duration-1000 ${loaded ? 'opacity-(--backdrop-opacity)' : 'opacity-0'}`}
       />
-      <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-black/55 to-black/85" />
+      <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-black/55 to-black/85 opacity-(--backdrop-shade)" />
     </div>
+  )
+}
+
+// + to save the album to your library, − to remove it; hidden until the
+// title row is hovered.
+function SaveAlbumButton({ albumId }: { albumId: string }) {
+  const [saved, setSaved] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    setSaved(null)
+    isAlbumSaved(albumId)
+      .then((s) => !cancelled && setSaved(s))
+      .catch((e) => {
+        // Still offer saving if the check fails (e.g. a login from before the
+        // library permission); the click itself reports any problem.
+        console.error('Checking whether the album is saved failed:', e)
+        if (!cancelled) setSaved(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [albumId])
+
+  if (saved === null) return null
+  async function toggle() {
+    setBusy(true)
+    try {
+      await setAlbumSaved(albumId, !saved)
+      setSaved(!saved)
+      toast(saved ? 'Removed from your albums' : 'Saved to your albums')
+    } catch (e) {
+      console.error(e)
+      toast(`Couldn't update your albums: ${describeError(e as Error)}`)
+    }
+    setBusy(false)
+  }
+  return (
+    <button
+      onClick={toggle}
+      disabled={busy}
+      title={saved ? 'Remove from your albums' : 'Save to your albums'}
+      aria-label={saved ? 'Remove from your albums' : 'Save to your albums'}
+      className="mt-2 grid size-9 shrink-0 place-items-center rounded-full text-2xl leading-none text-white/70 opacity-0 transition group-hover/title:opacity-100 hover:bg-white/10 hover:text-white focus-visible:opacity-100 disabled:opacity-40"
+    >
+      {saved ? '−' : '+'}
+    </button>
+  )
+}
+
+// Lock/unlock the playlist's songs (moving, removing, adding).
+function LockButton({ locked, fromTag, onToggle }: { locked: boolean; fromTag: boolean; onToggle: () => void }) {
+  return (
+    <button
+      onClick={fromTag ? undefined : onToggle}
+      aria-disabled={fromTag}
+      title={
+        fromTag
+          ? 'Locked by the #mix tag in its Spotify description. Remove the tag in Spotify to unlock.'
+          : locked
+            ? 'Locked: songs can’t be moved, removed or added here. Click to unlock.'
+            : 'Lock this playlist'
+      }
+      aria-label={locked ? 'Unlock playlist' : 'Lock playlist'}
+      aria-pressed={locked}
+      className={`mt-2 grid size-9 shrink-0 place-items-center rounded-full transition ${fromTag ? 'cursor-default' : 'hover:bg-white/10'} ${
+        locked ? 'text-white' : 'text-white/25 hover:text-white/70'
+      }`}
+    >
+      <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="5" y="11" width="14" height="10" rx="2" />
+        <path d={locked ? 'M8 11V8a4 4 0 0 1 8 0v3' : 'M8 11V8a4 4 0 0 1 7.5-2'} />
+      </svg>
+    </button>
   )
 }
 
@@ -201,7 +317,17 @@ function EditableTitle({ title, rename }: { title: string; rename?: (title: stri
   )
 }
 
-function CollectionInfo({ cover, tracks, onCoverClick }: { cover?: string; tracks: Track[]; onCoverClick: () => void }) {
+function CollectionInfo({
+  cover,
+  coverName,
+  tracks,
+  onCoverClick,
+}: {
+  cover?: string
+  coverName?: string
+  tracks: Track[]
+  onCoverClick: () => void
+}) {
   const { matches } = useSearch()
   // Group over the whole collection so tiers stay put, then filter each tier.
   const groups = groupArtists(tracks)
@@ -218,7 +344,7 @@ function CollectionInfo({ cover, tracks, onCoverClick }: { cover?: string; track
         className="block aspect-square w-full shrink-0 overflow-hidden rounded-md bg-neutral-900 shadow-2xl shadow-black/60 ring-1 ring-white/10 transition hover:scale-[1.02] hover:ring-white/40"
       >
         {cover ? (
-          <img src={cover} alt="" className="size-full object-cover" />
+          <img src={cover} alt="" className="size-full object-cover" style={{ viewTransitionName: coverName }} />
         ) : (
           <div className="grid size-full place-items-center text-6xl text-neutral-700">♪</div>
         )}

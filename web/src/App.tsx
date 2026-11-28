@@ -1,40 +1,70 @@
 import type { ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { createBrowserRouter, Navigate, Outlet, RouterProvider } from 'react-router'
 import { isLoggedIn } from './auth'
+import AccountCorner from './components/AccountCorner'
+import Bucket from './components/Bucket'
+import GlobalSearch from './components/GlobalSearch'
+import NowPlaying from './components/NowPlaying'
+import OfflineBadge from './components/OfflineBadge'
+import RefreshButton from './components/RefreshButton'
+import Shortcuts from './components/Shortcuts'
+import Tabs from './components/Tabs'
+import Toaster from './components/Toaster'
+import WindowChrome from './components/WindowChrome'
 import AlbumPage from './pages/AlbumPage'
 import ArtistPage from './pages/ArtistPage'
 import Callback from './pages/Callback'
 import Home from './pages/Home'
 import Login from './pages/Login'
-import { SearchProvider } from './search'
-import RefreshButton from './components/RefreshButton'
-import GlobalSearch from './components/GlobalSearch'
-import Bucket from './components/Bucket'
-import Toaster from './components/Toaster'
 import PlaylistPage from './pages/PlaylistPage'
+import { SearchProvider } from './search'
 
 function RequireAuth({ children }: { children: ReactNode }) {
   return isLoggedIn() ? children : <Navigate to="/login" replace />
 }
 
-export default function App() {
+// Checked on each visit (route elements are created once, up front).
+function LoginRoute() {
+  return isLoggedIn() ? <Navigate to="/" replace /> : <Login />
+}
+
+// What every page shares: page search, and the corner/bottom overlays.
+function Root() {
   return (
-    <BrowserRouter>
-      <SearchProvider>
-        <Routes>
-          <Route path="/login" element={isLoggedIn() ? <Navigate to="/" replace /> : <Login />} />
-          <Route path="/callback" element={<Callback />} />
-          <Route path="/" element={<RequireAuth><Home /></RequireAuth>} />
-          <Route path="/playlist/:id" element={<RequireAuth><PlaylistPage /></RequireAuth>} />
-          <Route path="/album/:id" element={<RequireAuth><AlbumPage /></RequireAuth>} />
-          <Route path="/artist/:id" element={<RequireAuth><ArtistPage /></RequireAuth>} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-        <RefreshButton />
-        <GlobalSearch />
-        <Bucket />
-        <Toaster />
-      </SearchProvider>
-    </BrowserRouter>
+    <SearchProvider>
+      <Outlet />
+      <AccountCorner />
+      <RefreshButton />
+      <GlobalSearch />
+      <Bucket />
+      <NowPlaying />
+      <Toaster />
+      <Shortcuts />
+      <Tabs />
+      <WindowChrome />
+      <OfflineBadge />
+    </SearchProvider>
   )
+}
+
+// A data router (rather than <BrowserRouter>) because only it can animate
+// page changes with the browser's View Transitions; see `viewTransition` on
+// links and the ::view-transition styles in index.css.
+const router = createBrowserRouter([
+  {
+    element: <Root />,
+    children: [
+      { path: '/login', element: <LoginRoute /> },
+      { path: '/callback', element: <Callback /> },
+      { path: '/', element: <RequireAuth><Home /></RequireAuth> },
+      { path: '/playlist/:id', element: <RequireAuth><PlaylistPage /></RequireAuth> },
+      { path: '/album/:id', element: <RequireAuth><AlbumPage /></RequireAuth> },
+      { path: '/artist/:id', element: <RequireAuth><ArtistPage /></RequireAuth> },
+      { path: '*', element: <Navigate to="/" replace /> },
+    ],
+  },
+])
+
+export default function App() {
+  return <RouterProvider router={router} />
 }

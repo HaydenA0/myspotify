@@ -13,6 +13,30 @@
   }
 }
 
+/* No page scrollbar anywhere (scrolling still works). */
+html {
+  scrollbar-width: none;
+}
+html::-webkit-scrollbar {
+  display: none;
+}
+
+/* A song pointed out after following a link to it: a bright glow that fades. */
+@keyframes song-flash {
+  0%, 30% { background-color: rgb(255 255 255 / 0.28); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.5); }
+  100% { background-color: transparent; box-shadow: 0 0 0 1px transparent; }
+}
+
+/* A tab's dot pointed out: grows and glows, three times. */
+@keyframes tab-pulse {
+  50% { transform: scale(1.9); background-color: white; box-shadow: 0 0 10px 3px rgb(255 255 255 / 0.8); }
+}
+
+/* Links whose href is set aside while hovered (WindowChrome) keep the hand. */
+a[data-href] {
+  cursor: pointer;
+}
+
 @keyframes fade-in {
   from { opacity: 0; }
 }
@@ -34,4 +58,71 @@
   &[aria-expanded='true'] {
     background: color-mix(in srgb, var(--accent, #ffffff) 32%, rgb(255 255 255 / 0.06));
   }
+}
+
+/* Full player: the cover breathing, and the color blobs drifting. */
+@keyframes breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.015); }
+}
+@keyframes drift-a {
+  from { transform: translate(0, 0) scale(1); }
+  to { transform: translate(18vw, 12vh) scale(1.25); }
+}
+@keyframes drift-b {
+  from { transform: translate(0, 0) scale(1.1); }
+  to { transform: translate(-20vw, -14vh) scale(0.9); }
+}
+@keyframes drift-c {
+  from { transform: translate(0, 0) scale(0.9); }
+  to { transform: translate(-12vw, 16vh) scale(1.3); }
+}
+
+/* Blurred cover backdrops (home, playlists, albums): a slow wander, so
+   the colors move without drawing the eye. Uses transform; the images'
+   own scale-125 is the separate `scale` property, so the two combine. */
+@keyframes backdrop-wander {
+  0% { transform: translate(0, 0) rotate(0deg) scale(1); }
+  25% { transform: translate(12vw, -8vh) rotate(8deg) scale(1.15); }
+  50% { transform: translate(-6vw, 10vh) rotate(-6deg) scale(1.05); }
+  75% { transform: translate(-12vw, -6vh) rotate(10deg) scale(1.2); }
+  100% { transform: translate(0, 0) rotate(0deg) scale(1); }
+}
+@utility backdrop-wander {
+  animation: backdrop-wander 18s ease-in-out infinite;
+  animation-play-state: var(--backdrop-motion, running); /* the Motion setting */
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+/* Page changes (View Transitions): a quick crossfade. Covers with the same
+   view-transition-name (cover-<id>) glide between pages on their own. */
+::view-transition-old(root) {
+  animation: 140ms ease-out both fade-out;
+}
+::view-transition-new(root) {
+  animation: 160ms ease-out both fade-in;
+}
+@keyframes fade-out {
+  to { opacity: 0; }
+}
+::view-transition-group(*) {
+  animation-duration: 280ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/* Full player: rises from the bottom bar, sinks back on close. */
+@keyframes player-in {
+  from { opacity: 0; transform: translateY(6vh) scale(0.98); }
+}
+@keyframes player-out {
+  to { opacity: 0; transform: translateY(6vh) scale(0.98); }
 }

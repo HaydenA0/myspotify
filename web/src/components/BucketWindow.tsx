@@ -14,9 +14,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { describeError } from '../auth'
 import { clearBucket, removeFromBucket, useBucket, type BucketSong } from '../lib/bucket'
+import { playClimax } from '../lib/climax'
+import { songState } from '../lib/songLink'
 import { toast } from '../lib/toast'
 import { usePlaylistContents, type Contents } from '../lib/usePlaylistContents'
+import { hasMixTag, isLocked, useLocks } from '../lib/locks'
+import { Link } from 'react-router'
 import { addToPlaylist, getMe, getMyPlaylists, type Playlist } from '../spotify'
+import ArtistLink from './ArtistLink'
 
 // The bucket as a workspace: your playlists on the left, the bucket on the
 // right. Drag songs (or a selection) onto a playlist, or select and press Add.
@@ -90,6 +95,7 @@ export default function BucketWindow({ onClose }: { onClose: () => void }) {
 
   // Adds songs to a playlist, skipping ones it already has.
   async function add(playlist: Playlist, uris: string[]) {
+    if (isLocked(playlist)) return toast(`${playlist.name} is locked`)
     const have = contents.get(playlist.id)?.uris
     const picked = songs.filter((s) => uris.includes(s.uri))
     const missing = picked.filter((s) => !have?.has(s.uri))
@@ -234,6 +240,7 @@ function PlaylistColumn({
 }) {
   const [filter, setFilter] = useState('')
   const [expanded, setExpanded] = useState<string | null>(null)
+  const locks = useLocks()
   const shown = playlists?.filter((p) => p.name.toLowerCase().includes(filter.trim().toLowerCase()))
 
   return (
@@ -264,6 +271,7 @@ function PlaylistColumn({
             <PlaylistRow
               key={p.id}
               playlist={p}
+              locked={locks.has(p.id) || hasMixTag(p.description)}
               content={contents.get(p.id)}
               active={active}
               dragging={dragging}
@@ -281,6 +289,7 @@ function PlaylistColumn({
 
 function PlaylistRow({
   playlist,
+  locked,
   content,
   active,
   dragging,
@@ -290,6 +299,7 @@ function PlaylistRow({
   onAdd,
 }: {
   playlist: Playlist
+  locked: boolean // songs can't be added
   content: Contents extends Map<string, infer V> ? V | undefined : never
   active: string[]
   dragging: boolean
@@ -298,7 +308,7 @@ function PlaylistRow({
   onToggle: () => void
   onAdd: () => void
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `pl:${playlist.id}` })
+  const { setNodeRef, isOver } = useDroppable({ id: `pl:${playlist.id}`, disabled: locked })
   const already = content ? active.filter((uri) => content.uris.has(uri)).length : 0
   const missing = active.length - already
 
@@ -319,7 +329,7 @@ function PlaylistRow({
     <li>
       <div
         ref={setNodeRef}
-        className={`group flex items-center gap-3 rounded-lg px-2 py-2 transition ${
+        className={`group flex items-center gap-3 rounded-lg px-2 py-2 transition ${locked ? 'opacity-50 ' : ''}${
           isOver ? 'glass-hover bg-white/15 ring-2 ring-white/60' : dragging ? 'ring-1 ring-white/10' : 'hover:bg-white/5'
         }`}
       >
@@ -335,13 +345,15 @@ function PlaylistRow({
               ? missing === 0
                 ? 'All already here'
                 : `Add ${missing}${already ? ` · ${already} already here` : ''}`
-              : content
-                ? `${content.songs.length} song${content.songs.length === 1 ? '' : 's'}`
-                : '…'}
+              : locked
+                ? '🔒 Locked'
+                : content
+                  ? `${content.songs.length} song${content.songs.length === 1 ? '' : 's'}`
+                  : '…'}
           </span>
         </button>
         <span className="shrink-0 text-xs">{!isOver && status}</span>
-        {active.length > 0 && !dragging && missing > 0 && (
+        {active.length > 0 && !dragging && missing > 0 && !locked && (
           <button
             onClick={onAdd}
             className="shrink-0 rounded-full bg-white/15 px-3 py-1 text-xs font-medium opacity-0 transition group-hover:opacity-100 hover:bg-white/25 focus-visible:opacity-100"
@@ -474,8 +486,24 @@ function BucketRow({
     >
       <Cover src={song.image} className="size-11" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{song.name}</span>
-        <span className="block truncate text-sm text-white/50">{song.artists.map((a) => a.name).join(', ')}</span>
+        {/* Links don't start a drag (that needs movement) and don't select the row. */}
+        <span className="block truncate font-medium" onClick={(e) => e.stopPropagation()}>
+          {song.album.id ? (
+            <Link to={`/album/${song.album.id}`} state={songState(song.uri)} viewTransition className="transition hover:underline underline-offset-4">
+              {song.name}
+            </Link>
+          ) : (
+            song.name
+          )}
+        </span>
+        <span className="block truncate text-sm text-white/50" onClick={(e) => e.stopPropagation()}>
+          {song.artists.map((a, i) => (
+            <span key={a.id ?? a.name}>
+              {i > 0 && ', '}
+              <ArtistLink artist={a} />
+            </span>
+          ))}
+        </span>
       </span>
       <span
         className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-xs text-white/60"
@@ -483,6 +511,18 @@ function BucketRow({
       >
         {inPlaylists.length ? `in ${inPlaylists.length} playlist${inPlaylists.length > 1 ? 's' : ''}` : checking ? '…' : 'in none'}
       </span>
+      <button
+        onClick={(e) => {
+          e.stopPropagation()
+          playClimax(song)
+        }}
+        onPointerDown={(e) => e.stopPropagation()} // not a drag
+        title="Play from the chorus"
+        aria-label={`Play ${song.name} from the chorus`}
+        className="grid size-7 shrink-0 place-items-center rounded-full text-xs text-white/40 opacity-0 transition group-hover:opacity-100 hover:bg-white/10 hover:text-white"
+      >
+        ▶
+      </button>
       <button
         onClick={(e) => {
           e.stopPropagation()

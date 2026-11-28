@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- A white disc on black, the app's look. -->
+  <rect width="128" height="128" rx="28" fill="#000"/>
+  <circle cx="64" cy="64" r="42" fill="#fff"/>
+  <circle cx="64" cy="64" r="30" fill="none" stroke="#000" stroke-opacity="0.12" stroke-width="2"/>
+  <circle cx="64" cy="64" r="20" fill="none" stroke="#000" stroke-opacity="0.12" stroke-width="2"/>
+  <circle cx="64" cy="64" r="9" fill="#000"/>
+</svg>

@@ -106,14 +106,7 @@ export default function ArtistPage() {
       <header className="relative h-svh min-h-96">
         <div className="absolute inset-x-0 bottom-0 mx-auto max-w-6xl px-4 sm:px-8 pb-12">
           {artist ? (
-            <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2">
-              <h1 className="text-5xl sm:text-7xl font-bold tracking-tight drop-shadow-lg">{artist.name}</h1>
-              {!!artist.followers?.total && (
-                <p className="text-lg font-medium text-white/70 drop-shadow">
-                  {formatCount(artist.followers.total)} followers
-                </p>
-              )}
-            </div>
+            <h1 className="text-5xl sm:text-7xl font-bold tracking-tight drop-shadow-lg">{artist.name}</h1>
           ) : (
             <div className="h-14 w-1/2 animate-pulse rounded bg-white/10" />
           )}
@@ -170,14 +163,6 @@ export default function ArtistPage() {
       </main>
     </div>
   )
-}
-
-// 900K, 120M, 1.2M: no exact figures. A decimal only below 10 of a unit.
-const compactWhole = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 0 })
-const compactOneDecimal = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
-function formatCount(n: number) {
-  const leading = n / 10 ** (Math.floor(Math.log10(n) / 3) * 3) // 1.23 for 1,234,567
-  return (leading < 10 ? compactOneDecimal : compactWhole).format(n)
 }
 
 // The photo stays fixed behind the whole page. At the top it's sharp with a
