@@ -52,7 +52,7 @@ export default function ArtistLink({ artist, className = '' }: { artist: Artist;
 
 // The see-through glass both panels use, tinted with the playing song's
 // cover color (the panels live outside the page's own tint).
-function glassStyle(accent: string | undefined): React.CSSProperties {
+export function glassStyle(accent: string | undefined): React.CSSProperties {
   return {
     ['--accent' as string]: accent,
     background: 'color-mix(in srgb, var(--accent, #808080) 10%, rgb(10 10 10 / 0.04))',

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { getDefaultDevice, getDevices, isDefault, isServerDevice, playOn, setDefaultDevice, useNowPlaying, type Device } from '../lib/player'
+import { getDefaultDevice, getDevices, isDefault, isServerDevice, playOn, setDefaultDevice, setVolume, useNowPlaying, useVolume, type Device } from '../lib/player'
 import { DEFAULTS, updateSettings, useSettings } from '../lib/settings'
 import { toast } from '../lib/toast'
 import type { User } from '../spotify'
@@ -66,6 +66,7 @@ export default function AccountMenu({ user, onLogout }: { user: User; onLogout: 
 function SettingsSection() {
   const [open, setOpen] = useState(false)
   const s = useSettings()
+  const volume = useVolume()
   return (
     <div>
       <button
@@ -77,7 +78,15 @@ function SettingsSection() {
       </button>
       {open && (
         <div className="space-y-3 px-3 pt-2 pb-3 text-sm">
-          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/40">Background</p>
+          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/40">Sound</p>
+          {/* This computer's player's own volume, not a setting kept here. */}
+          {volume === null ? (
+            <p className="text-white/40">Volume: this computer’s player isn’t running.</p>
+          ) : (
+            <Slider label="Volume" value={volume} min={0} max={100} unit="%" onChange={setVolume} />
+          )}
+
+          <p className="pt-1 text-[10px] font-bold uppercase tracking-[0.2em] text-white/40">Background</p>
           <Slider label="Brightness" value={s.backdropBrightness} min={0} max={100} unit="%" onChange={(v) => updateSettings({ backdropBrightness: v })} />
           <Slider label="Blur" value={s.backdropBlur} min={30} max={180} step={5} unit="px" onChange={(v) => updateSettings({ backdropBlur: v })} />
           <Toggle label="Motion" checked={s.backdropMotion} onChange={(v) => updateSettings({ backdropMotion: v })} />

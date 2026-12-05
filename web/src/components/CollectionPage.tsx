@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router'
 import { AuthError, describeError, logout } from '../auth'
 import { useSearch } from '../search'
 import ArtistLink from './ArtistLink'
+import { AlbumTitleAbout } from './Genius'
 import { toggleLock, useLocks } from '../lib/locks'
 import { addAlbumSongs, createCatalogue, deleteCatalogue, removeSongs, useCatalogues } from '../lib/catalogues'
 import type { PlayingTrack } from '../lib/player'
@@ -152,7 +153,18 @@ export default function CollectionPage({ load }: { load: () => Promise<Collectio
             <section>
               <div className="group/title flex items-start gap-1">
                 <div className="min-w-0 flex-1">
-                  <EditableTitle title={collection.title} rename={collection.rename} />
+                  {/* Album pages: click the name for what Genius says about the album. */}
+                  {collection.albumId && collection.album?.artist && collection.tracks[0] ? (
+                    <h1 className={`mb-6 px-3 ${TITLE_CLASS}`}>
+                      <AlbumTitleAbout
+                        album={{ name: collection.title, artist: collection.album.artist, track: collection.tracks[0].name, cover: collection.cover }}
+                      >
+                        {collection.title}
+                      </AlbumTitleAbout>
+                    </h1>
+                  ) : (
+                    <EditableTitle title={collection.title} rename={collection.rename} />
+                  )}
                 </div>
                 {collection.albumId && <SaveAlbumButton albumId={collection.albumId} />}
                 {collection.albumId && <CatalogueButton albumId={collection.albumId} albumTracks={collection.tracks} />}

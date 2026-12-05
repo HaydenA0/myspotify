@@ -15,6 +15,7 @@ export type Settings = {
   beatSync: boolean // the full player's background and lyrics move with the beat
   beatIntensity: number // 0–100
   beatDelay: number // ms the beats are held back to match the speakers
+  geniusTextSize: number // rem: the text in Genius windows (Ctrl+= / Ctrl+- there)
 }
 
 export const DEFAULTS: Settings = {
@@ -29,6 +30,7 @@ export const DEFAULTS: Settings = {
   beatSync: true,
   beatIntensity: 100,
   beatDelay: 150,
+  geniusTextSize: 1.05,
 }
 
 const KEY = 'settings'

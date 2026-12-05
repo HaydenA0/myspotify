@@ -133,6 +133,20 @@ export async function getAccessToken() {
   return (await pendingRefresh).access_token
 }
 
+// A new access token now (the stored one was refused). False if there's no
+// login to refresh, or the refresh itself was refused.
+async function forceRefresh() {
+  const token = getStoredToken()
+  if (!token?.refresh_token) return false
+  try {
+    pendingRefresh ??= requestToken({ grant_type: 'refresh_token', refresh_token: token.refresh_token }).finally(() => (pendingRefresh = null))
+    await pendingRefresh
+    return true
+  } catch (e) {
+    return !(e instanceof AuthError) // offline: not a logout; the request fails normally
+  }
+}
+
 export function logout() {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem('playlist_snapshots')
@@ -311,7 +325,12 @@ async function fetchSpotify<T>(path: string, init?: { method: string; body?: unk
     })
     setOnline(true)
     logRequest(`${method === 'GET' ? '' : `${method} `}${path}`, res.status, started, res.headers.get('Retry-After'))
-    if (res.status === 401) throw new AuthError(`Spotify API ${path}: 401`)
+    // 401: the access token wasn't accepted (e.g. it ran out while the
+    // computer slept). Refresh it once and retry before calling it logged out.
+    if (res.status === 401) {
+      if (attempt === 0 && (await forceRefresh())) continue
+      throw new AuthError(`Spotify API ${path}: 401`)
+    }
     if (res.status === 429) {
       // Spotify's docs: the body says which limit was hit (rate vs. quota).
       console.warn(`[spotify] 429 body for ${path}:`, await res.text().catch(() => '(unreadable)'))

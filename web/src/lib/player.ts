@@ -345,11 +345,19 @@ async function resolveTarget(): Promise<{ id: string; name: string; here: boolea
   if (chosen?.browser) return here
   const def = getDefaultDevice()
   const wantsServer = !def?.browser && !chosen // this computer's player is the one to use
-  // While this computer's player runs, it's waited for (up to ~8 s) rather
-  // than starting a second stream in the browser.
-  for (let attempt = 0; attempt < (wantsServer && local.connected ? 5 : 1); attempt++) {
-    if (attempt === 1) toast('This computer’s player is reconnecting to Spotify…')
-    if (attempt > 0) await new Promise((r) => setTimeout(r, 2000))
+  // While this computer's player runs, it's waited for (up to ~25 s: if it
+  // ignores "activate", the server restarts it) rather than starting a second
+  // stream in the browser.
+  const waitForServer = wantsServer && local.connected
+  for (let attempt = 0; attempt < (waitForServer ? 16 : 1); attempt++) {
+    if (attempt === 1) {
+      // It's running but missing from Spotify's list (e.g. after the computer
+      // slept): ask it directly to become the active player, which lists it.
+      await localCommand({ command: 'activate' }).catch(() => {})
+    }
+    if (attempt === 2) toast('This computer’s player is reconnecting to Spotify…')
+    if (attempt === 10) toast('Restarting this computer’s player…')
+    if (attempt > 0) await new Promise((r) => setTimeout(r, 1500))
     try {
       const list = await getDevices(attempt ? 0 : undefined)
       const pick =
@@ -361,7 +369,7 @@ async function resolveTarget(): Promise<{ id: string; name: string; here: boolea
       console.error(e)
     }
   }
-  if (wantsServer && local.connected) {
+  if (waitForServer) {
     toast('This computer’s player isn’t back on Spotify yet. Try again in a moment.')
     return null
   }
@@ -436,6 +444,7 @@ type SoloistEntity = { uri: string; decorations?: { identity?: { name?: string }
 type SoloistState = {
   status: string // playing, paused, idle
   is_active?: boolean
+  volume?: number // 0–100
   item?: SoloistEntity & {
     decorations?: {
       identity?: { name?: string }
@@ -480,6 +489,7 @@ function fromSoloist(item: NonNullable<SoloistState['item']>): PlayingTrack {
 
 function onLocalState(s: SoloistState) {
   local.state = s
+  if (sentVolume === null) volumeListeners.forEach((l) => l())
   if (!s.is_active) return // another device plays; the Web API reports that one
   if (!s.item) {
     // Active but nothing loaded (left paused a long while): resuming starts
@@ -511,6 +521,38 @@ function startLocalLink() {
     local.connected = false // our server is restarting; it says when it's back
     local.state = null
   }
+}
+
+// --- Volume of this computer's player ----------------------------------------
+// Soloist's own volume (0–100), set from the settings. Changed as the slider
+// moves, at most every ~100 ms; Soloist's reports wait until it has settled,
+// so they don't pull the slider back mid-drag.
+
+const volumeListeners = new Set<() => void>()
+let sentVolume: number | null = null // being changed; shown instead of Soloist's report
+let volumeTimer = 0
+let volumeSettle = 0
+
+export function useVolume(): number | null {
+  return useSyncExternalStore(
+    (l) => (volumeListeners.add(l), () => volumeListeners.delete(l)),
+    () => sentVolume ?? (local.connected ? (local.state?.volume ?? null) : null),
+  )
+}
+
+export function setVolume(volume: number) {
+  const first = sentVolume === null
+  sentVolume = volume
+  volumeListeners.forEach((l) => l())
+  const send = () => localCommand({ command: 'set_volume', volume: sentVolume }).catch((e) => toast(describeError(e)))
+  if (first) send()
+  clearTimeout(volumeTimer)
+  volumeTimer = window.setTimeout(send, 100)
+  clearTimeout(volumeSettle)
+  volumeSettle = window.setTimeout(() => {
+    sentVolume = null
+    volumeListeners.forEach((l) => l())
+  }, 1000)
 }
 
 async function localCommand(...commands: Record<string, unknown>[]) {

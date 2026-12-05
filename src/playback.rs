@@ -9,7 +9,14 @@
 //! one librespot streams with); Spotify then hands back a reusable credential
 //! that librespot keeps in the cache folder, so later starts need no sign-in.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
 
 use axum::{
     Json,
@@ -64,6 +71,7 @@ pub struct PlaybackService {
     dir: PathBuf,
     status: Mutex<Status>,
     engine: Mutex<Option<Engine>>,
+    failures: AtomicU32, // sign-in attempts failed in a row (for the retry wait)
     /// Spotify's lyrics by track id (null: it has none), so they show offline too.
     lyrics: DiskCache<Value>,
 }
@@ -75,6 +83,7 @@ impl PlaybackService {
             dir: PathBuf::from("cache/playback"),
             status: Mutex::new(Status::NeedsLogin),
             engine: Mutex::new(None),
+            failures: AtomicU32::new(0),
             lyrics: DiskCache::load("spotify_lyrics.json"),
         });
         // Signed in before: connect with the saved credential straight away.
@@ -108,13 +117,28 @@ impl PlaybackService {
         };
         let device_id = hex::encode(Sha256::digest(DEVICE_NAME.as_bytes()))[..40].to_string();
         let session = Session::new(SessionConfig { device_id, ..SessionConfig::default() }, Some(cache));
-        // Signs in and saves the reusable credential.
-        if let Err(e) = session.connect(credentials, true).await {
+        // Signs in and saves the reusable credential. Given up on after a
+        // while: on a network that's half there (e.g. just after waking up),
+        // connecting can otherwise hang for good, leaving it "connecting".
+        let connected = match tokio::time::timeout(Duration::from_secs(30), session.connect(credentials, true)).await {
+            Ok(result) => result.map_err(|e| e.to_string()),
+            Err(_) => Err("timed out".to_string()),
+        };
+        if let Err(e) = connected {
             eprintln!("Spotify session sign-in failed: {e}");
-            let error = format!("Spotify refused the sign-in: {e}");
-            let next = if self.cache().and_then(|c| c.credentials()).is_some() { Status::Failed { error } } else { Status::NeedsLogin };
-            return self.set_status(next).await;
+            // With a saved credential, a failure is almost always the network
+            // (e.g. the computer just started or woke up): try again shortly,
+            // backing off to every 5 minutes, instead of asking to sign in.
+            let Some(saved) = self.cache().and_then(|c| c.credentials()) else {
+                return self.set_status(Status::NeedsLogin).await;
+            };
+            let failures = self.failures.fetch_add(1, Ordering::SeqCst) + 1;
+            let wait = (10 * 2u64.pow(failures.min(5) - 1)).min(300);
+            eprintln!("Spotify session: trying again in {wait} s");
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            return Box::pin(Arc::clone(&self).start(saved)).await;
         }
+        self.failures.store(0, Ordering::SeqCst);
         *self.engine.lock().await = Some(Engine { session: session.clone() });
         self.set_status(Status::Ready { device_name: DEVICE_NAME.into() }).await;
         println!("Spotify session connected (lyrics)");

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { AuthError, describeError, logout } from '../auth'
 import ArtistLink from '../components/ArtistLink'
+import { HoldForAbout } from '../components/Genius'
 import CrossfadeImage from '../components/CrossfadeImage'
 import { openFullPlayer } from '../lib/events'
 import { songState } from '../lib/songLink'
@@ -232,10 +233,10 @@ function NowPlayingCard() {
                 viewTransition
                 className="transition hover:underline underline-offset-4"
               >
-                {title}
+                <HoldForAbout track={track}>{title}</HoldForAbout>
               </Link>
             ) : (
-              title
+              <HoldForAbout track={track}>{title}</HoldForAbout>
             )}
           </p>
           {/* Version tags (LIVE, REMIX…), then R when repeating this song. */}

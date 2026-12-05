@@ -75,6 +75,9 @@ After=pipewire.service pipewire-pulse.service
 [Service]
 WorkingDirectory={root}
 Environment=PORT={PORT}
+# Signing in to Spotify needs the network: wait (up to a minute) until
+# Spotify's address resolves. User services can't wait on network-online.target.
+ExecStartPre=/bin/sh -c 'for i in $$(seq 30); do getent hosts accounts.spotify.com >/dev/null && exit 0; sleep 2; done; exit 0'
 ExecStart="{binary}"
 Restart=on-failure
 RestartSec=3

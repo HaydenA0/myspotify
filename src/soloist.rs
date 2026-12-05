@@ -13,7 +13,10 @@ use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 
 use axum::{Json, extract::State};
 use serde::Serialize;
-use tokio::{process::Command, sync::Mutex};
+use tokio::{
+    process::Command,
+    sync::{Mutex, Notify},
+};
 
 const DEVICE_NAME: &str = "myspotify";
 const ARCHIVE_URL: &str = "https://soloist-builds.spotifycdn.com/soloist_release_x86_64.tar.gz";
@@ -36,11 +39,13 @@ pub struct SoloistService {
     http: reqwest::Client,
     dir: PathBuf,
     status: Mutex<Status>,
+    /// Asks the running Soloist to be restarted (see `restart`).
+    restart: Notify,
 }
 
 impl SoloistService {
     pub fn new(http: reqwest::Client) -> Arc<Self> {
-        let service = Arc::new(Self { http, dir: PathBuf::from("cache/soloist"), status: Mutex::new(Status::NoKey) });
+        let service = Arc::new(Self { http, dir: PathBuf::from("cache/soloist"), status: Mutex::new(Status::NoKey), restart: Notify::new() });
         match std::env::var("SOLOIST_API_KEY").ok().filter(|k| !k.trim().is_empty()) {
             Some(key) => {
                 tokio::spawn(Arc::clone(&service).supervise(key.trim().to_string()));
@@ -48,6 +53,12 @@ impl SoloistService {
             None => println!("Soloist: no SOLOIST_API_KEY in .env, so no local player"),
         }
         service
+    }
+
+    /// Restarts Soloist: it can lose its connection to Spotify (e.g. when the
+    /// Wi-Fi drops for a while) and not get it back, staying up but deaf.
+    pub fn restart(&self) {
+        self.restart.notify_one();
     }
 
     async fn set(&self, status: Status) {
@@ -138,6 +149,11 @@ impl SoloistService {
             () = login_failed => {
                 let _ = child.kill().await;
                 Err("Soloist couldn't sign in to Spotify; restarting it".into())
+            }
+            () = self.restart.notified() => {
+                let _ = child.kill().await;
+                println!("Soloist: restarted, it had lost Spotify");
+                Ok(())
             }
         }
     }

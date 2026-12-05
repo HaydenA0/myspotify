@@ -7,6 +7,7 @@ import { toast } from '../lib/toast'
 import { isLoggedIn } from '../auth'
 import CrossfadeImage from './CrossfadeImage'
 import FullPlayer from './FullPlayer'
+import { HoldForAbout } from './Genius'
 import { onCloseFullPlayer, onOpenFullPlayer } from '../lib/events'
 import { coverColor } from '../lib/color'
 import { useSongFont } from '../lib/genreFont'
@@ -162,9 +163,11 @@ export default function NowPlaying() {
             <div className="min-w-0 flex-1">
               <p className={`truncate text-sm font-bold transition-colors ${paused ? 'text-white/60' : ''}`} style={font}>
                 {/* A span, not a link: the bar itself is a button. */}
-                <span onClick={goToOrigin} className={origin ? 'cursor-pointer hover:underline underline-offset-2' : ''}>
-                  {withoutFeatures(track.name)}
-                </span>
+                <HoldForAbout track={track}>
+                  <span onClick={goToOrigin} className={origin ? 'cursor-pointer hover:underline underline-offset-2' : ''}>
+                    {withoutFeatures(track.name)}
+                  </span>
+                </HoldForAbout>
               </p>
               <p className="truncate text-xs text-white/50">
                 {track.artists.map((a) => a.name).join(', ')}

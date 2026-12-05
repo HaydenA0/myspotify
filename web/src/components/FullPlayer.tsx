@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
 import { displayTitle } from '../lib/title'
@@ -8,11 +8,13 @@ import { coverPalette, type Palette } from '../lib/color'
 import { useSongFont } from '../lib/genreFont'
 import { useBeatVars } from '../lib/beats'
 import { getLyrics, type Lyrics } from '../lib/lyrics'
+import { notesForLines, songAbout, type Annotation } from '../lib/genius'
 import { currentPosition, seek, useNowPlaying, type NowPlaying } from '../lib/player'
 import { getAlbum, getArtist, getPlaylist } from '../spotify'
 import ArtistLink from './ArtistLink'
 import CinemaBackdrop from './CinemaBackdrop'
 import CrossfadeImage from './CrossfadeImage'
+import { HoldForAbout, LineNote } from './Genius'
 
 // The full-screen player: the cover, song and where it's playing from on the
 // left with a seek bar; time-synced lyrics drifting on the right; everything
@@ -115,7 +117,10 @@ export default function FullPlayer({ onClose, closing }: { onClose: () => void; 
 
           <div className="mt-8 space-y-1.5">
             <h2 className="line-clamp-2 text-4xl leading-tight font-bold" style={font}>
-              {displayTitle(track.name).title}
+              {/* Click it for what Genius says about the song. */}
+              <HoldForAbout track={track} clickable>
+                {displayTitle(track.name).title}
+              </HoldForAbout>
               {/* Version tags (LIVE, REMIX…), then R when repeating this song. */}
               {displayTitle(track.name).tags.map((tag) => (
                 <span key={tag} className="ml-3 align-middle font-sans text-xs font-bold tracking-[0.2em] whitespace-nowrap text-white/45">
@@ -144,7 +149,7 @@ export default function FullPlayer({ onClose, closing }: { onClose: () => void; 
 
         {/* Right: lyrics. */}
         <section className="hidden h-full min-h-0 lg:block">
-          <LyricsView now={now} />
+          <LyricsView now={now} accent={palette?.accent} />
         </section>
       </div>
     </div>,
@@ -307,10 +312,22 @@ function SeekBar({ now }: { now: NowPlaying }) {
 // jump there.
 type Line = { time: number; text: string }
 
-// Lyrics of what's playing; each song's fade in as it starts.
-function LyricsView({ now }: { now: NowPlaying }) {
+// Lyrics of what's playing; each song's fade in as it starts. Hovering a
+// line Genius has a note on shows the note beside it.
+function LyricsView({ now, accent }: { now: NowPlaying; accent?: string }) {
   const track = now.track!
   const [lyrics, setLyrics] = useState<{ uri: string; lyrics: Lyrics } | null>(null)
+  const [annotations, setAnnotations] = useState<{ uri: string; list: Annotation[] } | null>(null)
+  const hover = useNoteHover()
+
+  useEffect(() => {
+    let cancelled = false
+    songAbout(track).then((a) => !cancelled && setAnnotations({ uri: track.uri, list: a.status === 'found' ? a.annotations : [] }))
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [track.uri])
 
   useEffect(() => {
     let cancelled = false
@@ -322,6 +339,13 @@ function LyricsView({ now }: { now: NowPlaying }) {
   }, [track.uri])
 
   const mine = lyrics?.uri === track.uri ? lyrics.lyrics : null
+  const texts = useMemo(() => (mine?.kind === 'synced' ? mine.lines.map((l) => l.text) : mine?.kind === 'plain' ? mine.lines : []), [mine])
+  const mineNotes = annotations?.uri === track.uri ? annotations.list : null
+  const notes = useMemo(() => (mineNotes ? notesForLines(texts, mineNotes) : []), [texts, mineNotes])
+  const marks = useMemo(() => noteMarks(notes), [notes])
+  const noteProps = (i: number) => (notes[i] ? { onMouseEnter: () => hover.show(i), onMouseLeave: hover.leave } : {})
+  const open = hover.shown === null ? null : notes[hover.shown]
+  const wrapper = useRef<HTMLDivElement>(null)
   let content: React.ReactNode
   if (!mine) {
     content = <Centered>…</Centered>
@@ -331,26 +355,131 @@ function LyricsView({ now }: { now: NowPlaying }) {
     content = <Centered big>♪ Instrumental</Centered>
   } else if (mine.kind === 'plain') {
     content = (
-      <div className="h-full overflow-y-auto py-[20vh] [mask-image:linear-gradient(transparent,black_15%,black_85%,transparent)] no-scrollbar">
+      <div className="h-full overflow-y-auto py-[20vh] pl-5 [mask-image:linear-gradient(transparent,black_15%,black_85%,transparent)] no-scrollbar">
         <p className="mb-6 text-xs uppercase tracking-[0.25em] text-white/40">Not time-synced</p>
         {mine.lines.map((line, i) => (
-          <p key={i} className="min-h-[1em] text-2xl leading-snug font-bold text-white/75">
+          <p
+            key={i}
+            {...noteProps(i)}
+            className="relative min-h-[1em] text-2xl leading-snug font-bold text-white/75 transition-opacity"
+            style={open && notes[i] === open ? { color: 'white' } : undefined}
+          >
             {line}
+            <NoteMarks mark={marks[i]} lit={!!open && notes[i] === open} />
           </p>
         ))}
       </div>
     )
   } else {
-    content = <SyncedLyrics lines={mine.lines} now={now} />
+    content = <SyncedLyrics lines={mine.lines} now={now} notes={notes} marks={marks} open={open} noteProps={noteProps} />
   }
   return (
-    <div key={track.uri} className="h-full" style={{ animation: 'fade-in var(--song-transition, 500ms) ease-in-out' }}>
+    <div ref={wrapper} key={track.uri} className="h-full" style={{ animation: 'fade-in var(--song-transition, 500ms) ease-in-out' }}>
       {content}
+      {open && wrapper.current && (
+        <LineNote note={open} lyricsLeft={wrapper.current.getBoundingClientRect().left} accent={accent} onEnter={hover.keep} onLeave={hover.leave} onClose={hover.hide} />
+      )}
     </div>
   )
 }
 
-function SyncedLyrics({ lines, now }: { lines: Line[]; now: NowPlaying }) {
+// How each annotated line is marked: lines sharing one note (in a row) get a
+// thin bar down their left, joining them, and the dot only after the last;
+// a note on a single line is just the dot.
+type Mark = { bar: 'first' | 'middle' | 'last' | null; dot: boolean } | null
+
+function noteMarks(notes: (Annotation | null)[]): Mark[] {
+  return notes.map((note, i) => {
+    if (!note) return null
+    const before = notes[i - 1] === note
+    const after = notes[i + 1] === note
+    const bar = before && after ? 'middle' : before ? 'last' : after ? 'first' : null
+    return { bar, dot: !after }
+  })
+}
+
+function NoteMarks({ mark, lit }: { mark: Mark; lit: boolean }) {
+  if (!mark) return null
+  const color = 'color-mix(in srgb, var(--accent) 50%, white)'
+  return (
+    <>
+      {mark.bar && (
+        <span
+          aria-hidden
+          className={`absolute -left-4 w-[3px] transition-opacity duration-300 ${
+            mark.bar === 'first' ? 'top-[0.6em] bottom-0 rounded-t-full' : mark.bar === 'last' ? 'top-0 bottom-[0.6em] rounded-b-full' : 'inset-y-0'
+          }`}
+          style={{ backgroundColor: color, opacity: lit ? 0.9 : 0.35 }}
+        />
+      )}
+      {mark.dot && (
+        <span
+          aria-label="Has a Genius note"
+          className="ml-[0.4em] inline-block size-[0.2em] rounded-full align-middle transition-opacity duration-300"
+          style={{ backgroundColor: color, boxShadow: `0 0 6px color-mix(in srgb, var(--accent) 80%, transparent)`, opacity: lit ? 1 : 0.7 }}
+        />
+      )}
+    </>
+  )
+}
+
+// Which line's note shows. It takes a second's rest on a line (so passing
+// over the lyrics doesn't pop notes), half that to switch to another line's
+// while one is open; a moment's grace on leaving, so the pointer can travel
+// across to the note.
+function useNoteHover() {
+  const [shown, setShown] = useState<number | null>(null)
+  const showTimer = useRef(0)
+  const closeTimer = useRef(0)
+  const shownRef = useRef(shown)
+  shownRef.current = shown
+  useEffect(
+    () => () => {
+      clearTimeout(showTimer.current)
+      clearTimeout(closeTimer.current)
+    },
+    [],
+  )
+  return {
+    shown,
+    show(line: number) {
+      clearTimeout(closeTimer.current)
+      clearTimeout(showTimer.current)
+      showTimer.current = window.setTimeout(() => setShown(line), shownRef.current === null ? 1000 : 500)
+    },
+    leave() {
+      clearTimeout(showTimer.current)
+      closeTimer.current = window.setTimeout(() => setShown(null), 500)
+    },
+    keep() {
+      clearTimeout(closeTimer.current)
+    },
+    hide: useCallback(() => {
+      clearTimeout(showTimer.current)
+      clearTimeout(closeTimer.current)
+      setShown(null)
+    }, []),
+  }
+}
+
+// While a note is `open`, the lyrics hold still so its lines stay put, and
+// they light up.
+function SyncedLyrics({
+  lines,
+  now,
+  notes,
+  marks,
+  open,
+  noteProps,
+}: {
+  lines: Line[]
+  now: NowPlaying
+  notes: (Annotation | null)[]
+  marks: Mark[]
+  open: Annotation | null
+  noteProps: (i: number) => React.HTMLAttributes<HTMLElement>
+}) {
+  const held = open !== null
   const [active, setActive] = useState(-1)
   const boxRef = useRef<HTMLDivElement>(null)
   const lineRefs = useRef<(HTMLParagraphElement | null)[]>([])
@@ -411,9 +540,9 @@ function SyncedLyrics({ lines, now }: { lines: Line[]; now: NowPlaying }) {
   useLayoutEffect(() => {
     const box = boxRef.current
     const line = lineRefs.current[Math.max(active, 0)]
-    if (!box || !line) return
+    if (!box || !line || held) return
     setOffset(box.clientHeight * 0.42 - (line.offsetTop + line.offsetHeight / 2))
-  }, [active, lines])
+  }, [active, lines, held])
 
   return (
     <div
@@ -422,23 +551,25 @@ function SyncedLyrics({ lines, now }: { lines: Line[]; now: NowPlaying }) {
     >
       <div
         ref={contentRef}
-        className={`absolute inset-x-0 top-0 transition-transform ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${browsing ? 'duration-200' : 'duration-700'}`}
+        className={`absolute inset-x-0 top-0 pl-5 transition-transform ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${browsing ? 'duration-200' : 'duration-700'}`}
         style={{ transform: `translateY(${offset + shift}px)` }}
       >
         {lines.map((line, i) => {
           const distance = Math.abs(i - active)
-          const current = i === active
+          const lit = open !== null && notes[i] === open
+          const current = i === active || lit
           return (
             <p
               key={i}
               ref={(el) => {
                 lineRefs.current[i] = el
               }}
+              {...noteProps(i)}
               onClick={() => {
                 seek(line.time)
                 follow()
               }}
-              className={`origin-left cursor-pointer py-2.5 text-[2.1rem] leading-tight font-bold transition-[opacity,filter,transform,color] duration-700 ease-out hover:!opacity-90 hover:!blur-none`}
+              className={`relative origin-left cursor-pointer py-2.5 text-[2.1rem] leading-tight font-bold transition-[opacity,filter,transform,color] duration-700 ease-out hover:!opacity-90 hover:!blur-none`}
               style={{
                 // Only nearby lines get a blur (each one costs); far lines just fade out.
                 // While browsing, every line is readable.
@@ -452,6 +583,7 @@ function SyncedLyrics({ lines, now }: { lines: Line[]; now: NowPlaying }) {
               }}
             >
               {line.text || '♪'}
+              <NoteMarks mark={marks[i]} lit={lit} />
             </p>
           )
         })}

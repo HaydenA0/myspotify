@@ -27,8 +27,10 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, RwLock, broadcast, mpsc};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::soloist::SoloistService;
+
 /// What the window may ask Soloist to do (documented Soloist commands only).
-const ALLOWED: &[&str] = &["play", "pause", "skip_next", "skip_prev", "seek", "set_repeat_track", "set_repeat_context", "set_shuffle", "set_volume"];
+const ALLOWED: &[&str] = &["play", "pause", "skip_next", "skip_prev", "seek", "set_repeat_track", "set_repeat_context", "set_shuffle", "set_volume", "activate"];
 
 pub struct SoloistLink {
     data_dir: PathBuf,
@@ -38,10 +40,11 @@ pub struct SoloistLink {
     /// To every open window: ("link", {connected}) or ("state", playback_state).
     updates: broadcast::Sender<(&'static str, String)>,
     commands: Mutex<Option<mpsc::Sender<Value>>>,
+    soloist: Arc<SoloistService>,
 }
 
 impl SoloistLink {
-    pub fn new() -> Arc<Self> {
+    pub fn new(soloist: Arc<SoloistService>) -> Arc<Self> {
         let (updates, _) = broadcast::channel(64);
         let link = Arc::new(Self {
             data_dir: PathBuf::from("cache/soloist/data"),
@@ -49,6 +52,7 @@ impl SoloistLink {
             state: RwLock::new(None),
             updates,
             commands: Mutex::new(None),
+            soloist,
         });
         tokio::spawn(Arc::clone(&link).keep_connected());
         link
@@ -73,6 +77,29 @@ impl SoloistLink {
             }
             *self.commands.lock().await = None;
             tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+
+    async fn is_active(&self) -> bool {
+        self.state.read().await.as_ref().is_some_and(|s| s["is_active"] == true)
+    }
+
+    /// After "activate": a Soloist still connected to Spotify becomes the
+    /// active player within moments. One that doesn't has lost Spotify
+    /// (e.g. after the Wi-Fi was down a while) and won't get it back by
+    /// itself, so it's restarted.
+    async fn restart_unless_active(self: Arc<Self>) {
+        let mut updates = self.updates.subscribe();
+        let became_active = async {
+            while let Ok((name, data)) = updates.recv().await {
+                if name == "state" && serde_json::from_str::<Value>(&data).is_ok_and(|s| s["is_active"] == true) {
+                    return;
+                }
+            }
+        };
+        if tokio::time::timeout(Duration::from_secs(15), became_active).await.is_err() && !self.is_active().await {
+            eprintln!("Soloist link: Soloist didn't respond to \"activate\"; restarting it");
+            self.soloist.restart();
         }
     }
 
@@ -148,6 +175,9 @@ pub async fn command_handler(State(link): State<Arc<SoloistLink>>, Json(body): J
         return StatusCode::BAD_REQUEST;
     }
     let Some(tx) = link.commands.lock().await.clone() else { return StatusCode::SERVICE_UNAVAILABLE };
+    if body["command"] == "activate" && !link.is_active().await {
+        tokio::spawn(Arc::clone(&link).restart_unless_active());
+    }
     match tx.send(body).await {
         Ok(()) => StatusCode::ACCEPTED,
         Err(_) => StatusCode::SERVICE_UNAVAILABLE,
