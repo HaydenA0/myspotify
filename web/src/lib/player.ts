@@ -5,6 +5,7 @@ import { getSettings } from './settings'
 import { isRunContext, runCatalogueOf } from './run'
 import { coverColor } from './color'
 import { toast } from './toast'
+import { getAlbum, getAlbumTracks, getPlaylistTracks } from '../spotify'
 
 // What's playing on your account, wherever it plays. This tab is a Spotify
 // Connect device ("myspotify") through the Web Playback SDK; when it plays
@@ -84,9 +85,11 @@ function timeSongChange(from: PlayingTrack | null, to: PlayingTrack | null) {
 }
 
 function set(next: Partial<NowPlaying>) {
+  const prev = state
   const before = state.track
   state = blend({ ...state, ...next })
   timeSongChange(before, state.track)
+  followMain(prev)
   listeners.forEach((l) => l())
   keepRepeatOn()
   clearTimeout(saveTimer)
@@ -147,10 +150,12 @@ function isStale(uri: string) {
   return true
 }
 
-function switchTo(track: PlayingTrack) {
+// With `also` (e.g. the new context) in the same change, so the song is
+// never seen with the queue that played before (see followMain).
+function switchTo(track: PlayingTrack, also: Partial<NowPlaying> = {}) {
   markPicked()
   pending = { uri: track.uri, until: Date.now() + 4000, before: state }
-  set({ track, position: 0, at: Date.now(), paused: false })
+  set({ track, position: 0, at: Date.now(), paused: false, ...also })
 }
 
 function undoSwitch() {
@@ -376,6 +381,44 @@ async function resolveTarget(): Promise<{ id: string; name: string; here: boolea
   return here
 }
 
+// Restarts this computer's player (Soloist, through our server) and waits
+// until it's back on Spotify: its device then, else null (and says why).
+let restarting: Promise<{ id: string; name: string; here: boolean } | null> | null = null
+function restartSoloist() {
+  restarting ??= (async () => {
+    const res = await fetch('/api/soloist/restart', { method: 'POST' }).catch(() => null)
+    if (!res?.ok) {
+      toast('Couldn’t reach the app’s server to restart the player')
+      return null
+    }
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    // It goes down, then comes back (our link to it follows on its own).
+    await sleep(3000)
+    for (let i = 0; i < 20 && !local.connected; i++) await sleep(1000)
+    if (!local.connected) {
+      toast('The player is still starting. Try playing in a moment.')
+      return null
+    }
+    return resolveTarget() // waits for it to be on Spotify, and wakes it
+  })().finally(() => (restarting = null))
+  return restarting
+}
+
+// The "Restart player" button: for when it's stuck. If music was playing,
+// it starts again at the same second.
+export async function restartPlayer(): Promise<boolean> {
+  const wasPlaying = !!state.track && !state.paused
+  const position = currentPosition()
+  const target = await restartSoloist()
+  if (!target) return false
+  if (wasPlaying) {
+    set({ position, at: Date.now() })
+    await run(() => startRemembered(target.id))
+  }
+  toast('Player restarted')
+  return true
+}
+
 // Move playback to `device`, carrying on with the same song (or, with nothing
 // playing, remember it as where the next song starts).
 export async function playOn(device: Device) {
@@ -424,7 +467,26 @@ async function run(action: () => Promise<unknown>) {
       await new Promise((r) => setTimeout(r, 700)) // usually a moment later it's fine
       await action()
     })
-  } catch (e) {
+  } catch (first) {
+    let e = first
+    // 502: Spotify couldn't reach this computer's player. It's still listed
+    // but has lost Spotify (it happens after network trouble): restart it and
+    // carry on with what's on screen (what was just asked for).
+    if (e instanceof SpotifyApiError && e.status === 502 && local.connected && !state.device?.here) {
+      console.error(e)
+      toast('This computer’s player stopped answering Spotify. Restarting it…')
+      const position = currentPosition()
+      const target = await restartSoloist()
+      if (!target) return undoSwitch()
+      set({ position, at: Date.now() })
+      try {
+        await startRemembered(target.id)
+        toast('Player restarted')
+        return
+      } catch (again) {
+        e = again
+      }
+    }
     console.error(e)
     toast(refusedNow(e) ? 'Spotify won’t allow that right now (the player is between songs or stopped)' : describeError(e as Error))
     undoSwitch() // an optimistic switch that didn't happen
@@ -624,11 +686,13 @@ function startRemembered(deviceId?: string) {
 export async function playInContext(contextUri: string, position: number, track?: PlayingTrack, startMs = 0) {
   markPicked()
   player?.activateElement() // the double-click lets the browser play audio
+  // Chosen as the main queue: it is, even if the player can't start it now
+  // (then "Back to" it starts it).
+  takeMainClaim(contextUri, track ?? null, startMs)
   const target = await resolveTarget()
   if (!target) return noTarget()
   if (track) {
-    switchTo(track)
-    set({ device: { name: target.name, here: target.here } })
+    switchTo(track, { device: { name: target.name, here: target.here }, context: contextUri })
   }
   return run(() =>
     spotifyCommand('PUT', `/me/player/play?device_id=${target.id}`, {
@@ -643,10 +707,10 @@ export async function playInContext(contextUri: string, position: number, track?
 // device from resolveTarget(), switching the bar to it right away.
 export async function playTrack(track: PlayingTrack, startMs = 0) {
   player?.activateElement()
+  takeMainClaim(null, track, startMs)
   const target = await resolveTarget()
   if (!target) return noTarget()
-  switchTo(track)
-  set({ device: { name: target.name, here: target.here }, context: null, position: startMs })
+  switchTo(track, { device: { name: target.name, here: target.here }, context: null, position: startMs })
   return run(() =>
     spotifyCommand('PUT', `/me/player/play?device_id=${target.id}`, { uris: [track.uri], position_ms: msOrZero(startMs) }).then(() =>
       applyRepeatAfterStart(target.id),
@@ -672,6 +736,7 @@ export function previous() {
 }
 
 export function seek(ms: number) {
+  seekedAt = Date.now()
   set({ position: ms, at: Date.now() })
   if (localReady()) return run(() => localCommand({ command: 'seek', position_ms: Math.round(ms) }))
   return run(() => (here() ? player!.seek(ms) : spotifyCommand('PUT', `/me/player/seek?position_ms=${Math.round(ms)}`)))
@@ -720,3 +785,209 @@ function applyRepeatAfterStart(targetId: string | null = deviceId) {
 }
 
 export const toggleRepeatOne = () => setRepeat(state.repeat === 'track' ? 'context' : 'track')
+
+// --- The main queue and detours ----------------------------------------------
+// What you're listening to (a catalogue run, a playlist, an album) is the
+// main queue: the first thing played, a catalogue run, or a song played "as
+// main" (Alt+click, or from its menu). Starting a song from anywhere else
+// while there's a main queue is a detour: the main queue's place (song and
+// second) is kept, and the app offers to go back to it. A detour also goes
+// back on its own when it ends: a song played on its own after it, a playlist
+// or album after its last song (unless the song repeats, R).
+
+type Main = { context: string | null; track: PlayingTrack | null; position: number }
+export type MainQueue = { main: Main; onDetour: boolean } | null
+
+const MAIN_KEY = 'main_queue'
+let main: Main | null = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(MAIN_KEY) ?? 'null')
+  } catch {
+    return null
+  }
+})()
+let claimNext = false // the next song started becomes the main queue
+let seekedAt = 0
+let detour: { key: string; uris: string[] | null } | null = null
+let mainView: MainQueue = null
+const mainListeners = new Set<() => void>()
+
+// The queue a context names: a playlist, album, artist or Liked Songs. A lone
+// song has none (Soloist may still report something like "spotify:track:…").
+const queueOf = (context: string | null) => (context && /^spotify:(playlist|album|artist|show):|:collection/.test(context) ? context : null)
+const isMainQueue = (s: NowPlaying) =>
+  !!main && !!s.track && !inLoop(s) && (main.context !== null ? queueOf(s.context) === main.context : queueOf(s.context) === null && s.track.uri === main.track?.uri)
+
+function saveMain() {
+  try {
+    localStorage.setItem(MAIN_KEY, JSON.stringify(main))
+  } catch {
+    // storage blocked: kept for this visit only
+  }
+}
+
+// Re-render the "back" button only when what it shows changes.
+function publishMain() {
+  const onDetour = !!main && !!state.track && !isMainQueue(state)
+  const next: MainQueue = main ? { main, onDetour } : null
+  const same =
+    next === mainView ||
+    (!!next && !!mainView && next.onDetour === mainView.onDetour && next.main.context === mainView.main.context && next.main.track?.uri === mainView.main.track?.uri)
+  if (same) return
+  mainView = next ? { main: { ...next.main }, onDetour } : null
+  mainListeners.forEach((l) => l())
+}
+
+// --- Small loops ---
+// A few chosen songs played over and over (select them, right-click
+// "Repeat"). Always a detour: never the main queue, and it doesn't end by
+// itself; "Back to" (or playing anything else) ends it.
+
+let loop: PlayingTrack[] | null = null
+const inLoop = (s: NowPlaying) => !!loop && queueOf(s.context) === null && !!s.track && loop.some((t) => t.uri === s.track!.uri)
+
+function setLoop(next: PlayingTrack[] | null) {
+  if (next === loop) return
+  loop = next
+  mainListeners.forEach((l) => l())
+}
+
+// The songs looping now (null: no loop).
+export function useLoop(): PlayingTrack[] | null {
+  return useSyncExternalStore(
+    (l) => (mainListeners.add(l), () => mainListeners.delete(l)),
+    () => loop,
+  )
+}
+
+export async function playLoop(tracks: PlayingTrack[]) {
+  const songs = tracks.filter((t) => t.uri.startsWith('spotify:track:'))
+  if (!songs.length) return
+  markPicked()
+  player?.activateElement()
+  const target = await resolveTarget()
+  if (!target) return noTarget()
+  setLoop(songs)
+  // Repeat-all, so the songs go round (not repeat-one on the first).
+  switchTo(songs[0], { device: { name: target.name, here: target.here }, context: null, repeat: 'context' })
+  return run(() =>
+    spotifyCommand('PUT', `/me/player/play?device_id=${target.id}`, { uris: songs.map((t) => t.uri), offset: { position: 0 } }).then(() =>
+      applyRepeatAfterStart(target.id),
+    ),
+  )
+}
+
+export function useMainQueue(): MainQueue {
+  return useSyncExternalStore(
+    (l) => (mainListeners.add(l), () => mainListeners.delete(l)),
+    () => mainView,
+  )
+}
+
+// The next song started is the main queue (Alt+click, "Play as main", a run).
+export function playNextAsMain() {
+  claimNext = true
+}
+
+function takeMainClaim(context: string | null, track: PlayingTrack | null, startMs: number) {
+  if (!claimNext) return
+  claimNext = false
+  main = { context: queueOf(context), track: track ?? (queueOf(state.context) === queueOf(context) ? state.track : null), position: startMs }
+  saveMain()
+  publishMain()
+}
+
+// Make what's playing now the main queue (dismissing the way back).
+export function stayHere() {
+  if (!state.track) return
+  main = { context: queueOf(state.context), track: state.track, position: currentPosition() }
+  saveMain()
+  publishMain()
+}
+
+// After every change of what's playing: keep the main queue's place, notice
+// detours, and end a detour that has played out.
+function followMain(prev: NowPlaying) {
+  const track = state.track
+  if (!track) return
+  if (loop && !inLoop(state)) setLoop(null) // moved on: the loop is over
+  if (inLoop(state)) {
+    // A detour that never ends by itself (and never becomes the main queue).
+    if (main && isMainQueue(prev) && prev.track) {
+      main.track = prev.track
+      main.position = currentPosition(prev)
+      saveMain()
+    }
+    detour = { key: 'loop', uris: null }
+  } else if (!main) {
+    main = { context: queueOf(state.context), track, position: currentPosition() }
+    saveMain()
+  } else if (isMainQueue(state)) {
+    main.track = track
+    main.position = currentPosition()
+    detour = null
+    clearTimeout(mainSaveTimer)
+    mainSaveTimer = window.setTimeout(saveMain, 1000)
+  } else {
+    // Just left the main queue: keep where it was.
+    if (isMainQueue(prev) && prev.track) {
+      main.track = prev.track
+      main.position = currentPosition(prev)
+      saveMain()
+    }
+    const key = queueOf(state.context) ?? `track:${track.uri}`
+    if (detour?.key !== key) {
+      const d = { key, uris: null as string[] | null }
+      detour = d
+      detourSongs(queueOf(state.context), track.uri).then((uris) => (d.uris = uris))
+    } else if (playedOut(prev, track)) {
+      detour = null
+      backToMain()
+    }
+  }
+  publishMain()
+}
+let mainSaveTimer = 0
+
+// The detour's songs, to tell when it has played out (null: can't tell).
+async function detourSongs(context: string | null, uri: string): Promise<string[] | null> {
+  const [, kind, id] = context?.split(':') ?? []
+  try {
+    if (!context) return [uri]
+    if (kind === 'playlist') return (await getPlaylistTracks(id)).map((t) => t.uri)
+    if (kind === 'album') return (await getAlbumTracks(await getAlbum(id))).map((t) => t.uri)
+  } catch (e) {
+    console.error(e)
+  }
+  return null
+}
+
+// Its last song ended and it started over (repeat is always on here), by
+// itself: not a seek, not repeat-one.
+function playedOut(prev: NowPlaying, track: PlayingTrack) {
+  const uris = detour?.uris
+  if (!uris?.length || !prev.track || state.repeat === 'track' || Date.now() - seekedAt < 2000) return false
+  const ended = prev.track.duration > 0 && currentPosition(prev) > prev.track.duration - 15_000
+  const startedOver = track.uri !== prev.track.uri || state.position < 5000
+  return ended && startedOver && prev.track.uri === uris[uris.length - 1] && track.uri === uris[0]
+}
+
+// Back to the main queue, at the song and second it was left.
+export async function backToMain() {
+  if (!main?.track) return
+  const { context, track, position } = main
+  markPicked()
+  player?.activateElement()
+  const target = await resolveTarget()
+  if (!target) return noTarget()
+  switchTo(track, { device: { name: target.name, here: target.here }, context, position })
+  const startable = !!context && /^spotify:(playlist|album):/.test(context)
+  const position_ms = msOrZero(position)
+  return run(() =>
+    spotifyCommand(
+      'PUT',
+      `/me/player/play?device_id=${target.id}`,
+      startable ? { context_uri: context, offset: { uri: track.uri }, position_ms } : { uris: [track.uri], position_ms },
+    ).then(() => applyRepeatAfterStart(target.id)),
+  )
+}

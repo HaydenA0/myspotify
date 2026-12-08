@@ -41,6 +41,8 @@ pub struct SoloistLink {
     updates: broadcast::Sender<(&'static str, String)>,
     commands: Mutex<Option<mpsc::Sender<Value>>>,
     soloist: Arc<SoloistService>,
+    /// An "activate" is being watched (one at a time).
+    watching: AtomicBool,
 }
 
 impl SoloistLink {
@@ -53,6 +55,7 @@ impl SoloistLink {
             updates,
             commands: Mutex::new(None),
             soloist,
+            watching: AtomicBool::new(false),
         });
         tokio::spawn(Arc::clone(&link).keep_connected());
         link
@@ -99,8 +102,9 @@ impl SoloistLink {
         };
         if tokio::time::timeout(Duration::from_secs(15), became_active).await.is_err() && !self.is_active().await {
             eprintln!("Soloist link: Soloist didn't respond to \"activate\"; restarting it");
-            self.soloist.restart();
+            self.soloist.restart().await;
         }
+        self.watching.store(false, Ordering::SeqCst);
     }
 
     async fn session(&self) -> Result<(), String> {
@@ -175,7 +179,7 @@ pub async fn command_handler(State(link): State<Arc<SoloistLink>>, Json(body): J
         return StatusCode::BAD_REQUEST;
     }
     let Some(tx) = link.commands.lock().await.clone() else { return StatusCode::SERVICE_UNAVAILABLE };
-    if body["command"] == "activate" && !link.is_active().await {
+    if body["command"] == "activate" && !link.is_active().await && !link.watching.swap(true, Ordering::SeqCst) {
         tokio::spawn(Arc::clone(&link).restart_unless_active());
     }
     match tx.send(body).await {

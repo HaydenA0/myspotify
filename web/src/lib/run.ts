@@ -3,7 +3,7 @@ import { SpotifyApiError, spotifyWrite } from '../auth'
 import { isRunDescription, RUN_TAG } from './catalogueTag'
 import { catalogueOfPlaylist, type Catalogue } from './catalogues'
 import { contextPath } from './catalogues'
-import { currentPosition, playInContext, type NowPlaying, type PlayingTrack } from './player'
+import { currentPosition, playInContext, playNextAsMain, type NowPlaying, type PlayingTrack } from './player'
 import { toast } from './toast'
 import { getAllMyPlaylists, getMe, getPlaylistTracks, replacePlaylistSongs, type Track } from '../spotify'
 
@@ -125,6 +125,7 @@ export async function playRunAt(cataloguePlaylistId: string, index: number, trac
     const playlistId = await syncRun()
     const segment = run.segments.find((s) => s.catalogue === cataloguePlaylistId)
     if (!segment) return
+    playNextAsMain() // a catalogue run is always the main queue
     await playInContext(`spotify:playlist:${playlistId}`, segment.start + index, track, startMs)
   } catch (e) {
     console.error(e)
@@ -137,22 +138,6 @@ export function playRunFromStart() {
   if (run.order[0]) return playRunAt(run.order[0], 0)
 }
 
-// Back where you left the run.
-export async function resumeRun() {
-  const at = run.resume
-  if (!at) return playRunFromStart()
-  if (run.dirty) await syncRun().catch((e) => console.error(e))
-  // The song's place now (the run may have been rewritten since).
-  const segment = run.segments.find((s) => s.uris.includes(at.uri))
-  if (!segment) return playRunFromStart()
-  await playRunAt(segment.catalogue, segment.uris.indexOf(at.uri), undefined, at.position)
-}
-
-// Forget where the run was left (right-click on the resume button).
-export function forgetResume() {
-  write({ resume: null })
-}
-
 // While the run plays, remember the place (song and position).
 export function noteRunPosition(now: NowPlaying) {
   if (!isRunContext(now.context) || !now.track) return
@@ -161,16 +146,6 @@ export function noteRunPosition(now: NowPlaying) {
   write({
     resume: { uri: now.track.uri, name: now.track.name, index: segment.start + segment.uris.indexOf(now.track.uri), position: currentPosition(now) },
   })
-}
-
-// Where the run was left, for the resume button: the song and its catalogue.
-export function resumePlace() {
-  const at = run.resume
-  if (!at) return null
-  const segment = run.segments.find((s) => s.uris.includes(at.uri))
-  const catalogue = segment && catalogueOfPlaylist(segment.catalogue)
-  if (!segment || !catalogue) return null
-  return { song: at.name ?? '', catalogue: catalogue.name }
 }
 
 // What's playing, as the app shows it: a song of the run is in its

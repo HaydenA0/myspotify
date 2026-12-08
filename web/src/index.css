@@ -174,3 +174,32 @@ a[data-href] {
 @keyframes player-out {
   to { opacity: 0; transform: translateY(6vh) scale(0.98); }
 }
+
+/* Epic mode (components/EpicMode): the cover breathing, the corner glows,
+   and each word landing as it's sung. Transform and opacity only. */
+@keyframes epic-breathe {
+  0%, 100% { transform: scale(1) translate(0, 0); }
+  50% { transform: scale(1.03) translate(-1vw, 0.6vh); }
+}
+@keyframes epic-glow {
+  from { transform: scale(0.9); opacity: 0.75; }
+  to { transform: scale(1.12); opacity: 1; }
+}
+@keyframes epic-land {
+  /* Stretched and blurred along its way in: motion blur. */
+  0% { transform: translateX(var(--from, 0)) scale(2, 1.05); filter: blur(30px); opacity: 0; }
+  35% { transform: translateX(calc(var(--from, 0) * 0.3)) scale(1.5, 1.02); filter: blur(16px); opacity: 0.9; }
+  70% { transform: translateX(calc(var(--from, 0) * 0.05)) scale(1.1, 1); filter: blur(4px); opacity: 1; }
+  100% { transform: none; filter: none; opacity: 1; }
+}
+@keyframes epic-trail {
+  0% { transform: translateX(var(--from, 0)) scale(2, 1.05); opacity: 0; }
+  15% { opacity: 0.85; }
+  60% { transform: translateX(calc(var(--from, 0) * 0.04)) scale(1.1, 1); opacity: 0.45; }
+  100% { transform: none; opacity: 0; }
+}
+@keyframes epic-flare {
+  0%, 30% { transform: scale(1.4, 1.2); opacity: 0; }
+  55% { transform: scale(1.1); opacity: 0.9; }
+  100% { transform: scale(1); opacity: 0; }
+}

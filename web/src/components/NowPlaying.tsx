@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { songState } from '../lib/songLink'
 import { playingPath } from '../lib/run'
@@ -7,7 +7,10 @@ import { toast } from '../lib/toast'
 import { isLoggedIn } from '../auth'
 import CrossfadeImage from './CrossfadeImage'
 import FullPlayer from './FullPlayer'
+import EpicMode from './EpicMode'
 import { HoldForAbout } from './Genius'
+import BackToMain from './BackToMain'
+import LoopTag from './LoopTag'
 import { onCloseFullPlayer, onOpenFullPlayer } from '../lib/events'
 import { coverColor } from '../lib/color'
 import { useSongFont } from '../lib/genreFont'
@@ -42,6 +45,11 @@ export default function NowPlaying() {
   useEffect(() => onCloseFullPlayer(() => fullRef.current && closeFull()), []) // e.g. H on the home page
   const fullRef = useRef(full)
   fullRef.current = full
+  // Epic mode: F twice, quickly. The first F's full player is put back as it
+  // was (unseen, under epic mode).
+  const [epic, setEpic] = useState(false)
+  const lastF = useRef<{ at: number; wasFull: boolean } | null>(null)
+  const closeEpic = useCallback(() => setEpic(false), [])
 
   useEffect(() => {
     if (enabled) startPlayer()
@@ -110,6 +118,18 @@ export default function NowPlaying() {
       } else if (plain && e.key.toLowerCase() === 'b') {
         bucketPlaying()
       } else if (plain && e.key.toLowerCase() === 'f') {
+        if (e.repeat) return
+        const last = lastF.current
+        if (last && Date.now() - last.at < 350) {
+          lastF.current = null
+          if (fullRef.current !== last.wasFull) {
+            if (last.wasFull) setFull(true)
+            else closeFull()
+          }
+          setEpic(true)
+          return
+        }
+        lastF.current = { at: Date.now(), wasFull: fullRef.current }
         if (fullRef.current) closeFull()
         else setFull(true)
       }
@@ -143,6 +163,8 @@ export default function NowPlaying() {
   return (
     <>
       {full && <FullPlayer closing={closing} onClose={closeFull} />}
+      {epic && <EpicMode onClose={closeEpic} />}
+      <BackToMain aboveBar={barShown} accent={accent} />
       {barShown && (
         <button
           onClick={() => setFull(true)}
@@ -179,6 +201,7 @@ export default function NowPlaying() {
                 R
               </span>
             )}
+            {repeat !== 'track' && <LoopTag accent={accent} className="shrink-0 text-[10px] font-bold tracking-[0.15em] text-white/70" />}
           </div>
           <div className="h-[3px] bg-white/10">
             <div

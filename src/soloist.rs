@@ -41,11 +41,12 @@ pub struct SoloistService {
     status: Mutex<Status>,
     /// Asks the running Soloist to be restarted (see `restart`).
     restart: Notify,
+    last_restart: Mutex<Option<std::time::Instant>>,
 }
 
 impl SoloistService {
     pub fn new(http: reqwest::Client) -> Arc<Self> {
-        let service = Arc::new(Self { http, dir: PathBuf::from("cache/soloist"), status: Mutex::new(Status::NoKey), restart: Notify::new() });
+        let service = Arc::new(Self { http, dir: PathBuf::from("cache/soloist"), status: Mutex::new(Status::NoKey), restart: Notify::new(), last_restart: Mutex::new(None) });
         match std::env::var("SOLOIST_API_KEY").ok().filter(|k| !k.trim().is_empty()) {
             Some(key) => {
                 tokio::spawn(Arc::clone(&service).supervise(key.trim().to_string()));
@@ -57,8 +58,23 @@ impl SoloistService {
 
     /// Restarts Soloist: it can lose its connection to Spotify (e.g. when the
     /// Wi-Fi drops for a while) and not get it back, staying up but deaf.
-    pub fn restart(&self) {
-        self.restart.notify_one();
+    /// Only a Soloist running now is restarted (nothing is kept for a later
+    /// one), and not again within a minute of the last restart.
+    pub async fn restart(&self) {
+        let mut last = self.last_restart.lock().await;
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+        self.restart.notify_waiters();
+    }
+
+    /// Restarts Soloist now, asked from the app (the "Restart player"
+    /// button): no cooldown, and if it's waiting to retry after failing, it
+    /// tries again right away.
+    pub async fn restart_now(&self) {
+        *self.last_restart.lock().await = Some(std::time::Instant::now());
+        self.restart.notify_waiters();
     }
 
     async fn set(&self, status: Status) {
@@ -82,9 +98,13 @@ impl SoloistService {
                     self.set(Status::Failed { error }).await;
                 }
             }
-            // 5s, 10s, … up to 5 minutes between attempts.
-            let wait = (5 * 2u64.pow(failures.min(6))).min(300);
-            tokio::time::sleep(Duration::from_secs(wait)).await;
+            // After a restart asked for, right away; after a failure 5s, 10s, …
+            // up to 5 minutes, unless a restart is asked for meanwhile.
+            let wait = if failures == 0 { 1 } else { (5 * 2u64.pow(failures.min(6))).min(300) };
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(wait)) => {}
+                () = self.restart.notified() => println!("Soloist: trying again now, as asked"),
+            }
         }
     }
 
@@ -152,7 +172,7 @@ impl SoloistService {
             }
             () = self.restart.notified() => {
                 let _ = child.kill().await;
-                println!("Soloist: restarted, it had lost Spotify");
+                println!("Soloist: restarted");
                 Ok(())
             }
         }
@@ -253,4 +273,10 @@ impl SoloistService {
 /// GET /api/soloist/status
 pub async fn status_handler(State(s): State<Arc<SoloistService>>) -> Json<Status> {
     Json(s.status.lock().await.clone())
+}
+
+/// POST /api/soloist/restart: the app's "Restart player" button.
+pub async fn restart_handler(State(s): State<Arc<SoloistService>>) -> axum::http::StatusCode {
+    s.restart_now().await;
+    axum::http::StatusCode::NO_CONTENT
 }

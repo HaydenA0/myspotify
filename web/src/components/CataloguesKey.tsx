@@ -5,13 +5,16 @@ import { closeFullPlayer, openFullPlayer } from '../lib/events'
 import { goBack } from '../lib/tabs'
 import { loadCatalogues } from '../lib/catalogues'
 
-// H goes home, and H again back where you were. C opens your catalogues (pages/CataloguesPage); C again goes back. The
-// list is read from your playlists once per visit (and kept for the next).
+// H goes home, and H again back where you were. C opens your catalogues
+// (pages/CataloguesPage), P your playlists, S what you've saved; the same key
+// again goes back. The catalogues are read from your playlists once per
+// visit (and kept for the next).
+const PAGES: Record<string, string> = { c: '/catalogues', p: '/playlists', s: '/saved' }
+
 export default function CataloguesKey() {
   const location = useLocation()
   const navigate = useNavigate()
   const enabled = isLoggedIn() && !['/login', '/callback'].includes(location.pathname)
-  const onPage = location.pathname === '/catalogues'
   const returnTo = useRef<{ path: string; full: boolean } | null>(null) // where H on the home page goes back to
 
   useEffect(() => {
@@ -45,15 +48,16 @@ export default function CataloguesKey() {
         }
       } else if (fullPlayer) {
         return
-      } else if (key === 'c') {
+      } else if (key in PAGES) {
+        // C: catalogues, P: playlists, S: saved; the same key again goes back.
         e.preventDefault()
-        if (onPage) goBack(navigate)
-        else navigate('/catalogues', { viewTransition: true })
+        if (window.location.pathname === PAGES[key]) goBack(navigate)
+        else navigate(PAGES[key], { viewTransition: true })
       }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [enabled, onPage, navigate])
+  }, [enabled, navigate])
 
   return null
 }

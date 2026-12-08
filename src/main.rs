@@ -73,6 +73,7 @@ async fn main() {
         .with_state(window::Windows::new(soloist_service.clone()));
     let soloist = Router::new()
         .route("/api/soloist/status", get(soloist::status_handler))
+        .route("/api/soloist/restart", axum::routing::post(soloist::restart_handler))
         .with_state(soloist_service.clone());
     let soloist_link = Router::new()
         .route("/api/soloist/events", get(soloist_link::events_handler))

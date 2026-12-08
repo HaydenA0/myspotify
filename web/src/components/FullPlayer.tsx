@@ -15,6 +15,8 @@ import ArtistLink from './ArtistLink'
 import CinemaBackdrop from './CinemaBackdrop'
 import CrossfadeImage from './CrossfadeImage'
 import { HoldForAbout, LineNote } from './Genius'
+import BackToMain from './BackToMain'
+import LoopTag from './LoopTag'
 
 // The full-screen player: the cover, song and where it's playing from on the
 // left with a seek bar; time-synced lyrics drifting on the right; everything
@@ -132,6 +134,9 @@ export default function FullPlayer({ onClose, closing }: { onClose: () => void; 
                   R
                 </span>
               )}
+              {now.repeat !== 'track' && (
+                <LoopTag accent={accent} className="ml-3 align-middle font-sans text-xs font-bold tracking-[0.2em] whitespace-nowrap text-white/70" />
+              )}
             </h2>
             <p className="truncate text-lg text-white/70">
               {track.artists.map((a, i) => (
@@ -142,6 +147,7 @@ export default function FullPlayer({ onClose, closing }: { onClose: () => void; 
               ))}
             </p>
             <PlayingFrom context={now.context} uri={now.track?.uri} />
+            <BackToMain inline />
           </div>
 
           <SeekBar now={now} />

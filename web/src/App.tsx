@@ -18,6 +18,8 @@ import ArtistPage from './pages/ArtistPage'
 import Callback from './pages/Callback'
 import CataloguePage from './pages/CataloguePage'
 import CataloguesPage from './pages/CataloguesPage'
+import PlaylistsPage from './pages/PlaylistsPage'
+import SavedPage from './pages/SavedPage'
 import Home from './pages/Home'
 import Login from './pages/Login'
 import PlaylistPage from './pages/PlaylistPage'
@@ -69,6 +71,8 @@ const router = createBrowserRouter([
       { path: '/album/:id', element: <RequireAuth><AlbumPage /></RequireAuth> },
       { path: '/catalogue/:id', element: <RequireAuth><CataloguePage /></RequireAuth> },
       { path: '/catalogues', element: <RequireAuth><CataloguesPage /></RequireAuth> },
+      { path: '/playlists', element: <RequireAuth><PlaylistsPage /></RequireAuth> },
+      { path: '/saved', element: <RequireAuth><SavedPage /></RequireAuth> },
       { path: '/artist/:id', element: <RequireAuth><ArtistPage /></RequireAuth> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],

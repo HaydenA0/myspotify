@@ -25,7 +25,7 @@ import { Highlight, useSearch } from '../search'
 import { addToBucket, useBucket, type BucketSong } from '../lib/bucket'
 import { coverColor } from '../lib/color'
 import { hasMixTag, isLocked, useLocks } from '../lib/locks'
-import { playInContext, useNowPlaying, type PlayingTrack } from '../lib/player'
+import { playInContext, playLoop, playNextAsMain, useNowPlaying, type PlayingTrack } from '../lib/player'
 import { toast } from '../lib/toast'
 import { addToPlaylist, getMe, getMyPlaylists, searchSpotify, type Artist, type Playlist, type Track } from '../spotify'
 import AnalyzeWindow from './AnalyzeWindow'
@@ -318,6 +318,15 @@ export default function TrackList({
   }
 
   function onRowClick(e: React.MouseEvent, key: string) {
+    // Alt+click: play it as the main queue (not a detour).
+    if (e.altKey && (contextUri || onPlay)) {
+      e.preventDefault()
+      setSelected(new Set([key]))
+      anchor.current = cursor.current = key
+      playNextAsMain()
+      playAt(entriesRef.current.findIndex((x) => x.key === key))
+      return
+    }
     if (e.shiftKey) {
       selectRange(anchor.current ?? key, key)
     } else if (e.ctrlKey || e.metaKey) {
@@ -412,20 +421,18 @@ export default function TrackList({
   function playAt(index: number) {
     const entry = entriesRef.current[index]
     if (!entry || (!contextUri && !onPlay)) return
-    const track: PlayingTrack = {
-      uri: entry.track.uri,
-      name: entry.track.name,
-      artists: entry.track.artists,
-      album: {
-        id: entry.track.album.id,
-        name: entry.track.album.name,
-        image: entry.track.album.images?.at(-1)?.url ?? cover,
-        imageLarge: entry.track.album.images?.[0]?.url ?? cover,
-      },
-      duration: entry.track.duration_ms ?? 0,
-    }
+    const track = toPlaying(entry.track)
     if (onPlay) onPlay(index, track)
     else playInContext(contextUri!, index, track)
+  }
+  function toPlaying(t: Track): PlayingTrack {
+    return {
+      uri: t.uri,
+      name: t.name,
+      artists: t.artists,
+      album: { id: t.album.id, name: t.album.name, image: t.album.images?.at(-1)?.url ?? cover, imageLarge: t.album.images?.[0]?.url ?? cover },
+      duration: t.duration_ms ?? 0,
+    }
   }
   const playAtRef = useRef(playAt)
   playAtRef.current = playAt
@@ -802,6 +809,15 @@ export default function TrackList({
           onRemove={canEdit ? removeSelection : undefined}
           onPullFromBucket={canEdit && bucket.length ? () => setPullOpen(true) : undefined}
           onAnalyze={() => setAnalyzing(selectedTracks()[0] ?? null)}
+          onLoop={selected.size >= 2 ? () => playLoop(selectedTracks().map(toPlaying)) : undefined}
+          onPlayAsMain={(() => {
+            if (selected.size !== 1 || (!contextUri && !onPlay)) return undefined
+            const index = entriesRef.current.findIndex((x) => selected.has(x.key))
+            return () => {
+              playNextAsMain()
+              playAt(index)
+            }
+          })()}
           extra={selectionActions?.(selectedTracks())}
           // Not on album pages (that's where you are). The song is pointed out there.
           onGoToAlbum={(() => {
@@ -1190,6 +1206,8 @@ function SelectionMenu({
   onPullFromBucket,
   onAnalyze,
   onGoToAlbum,
+  onPlayAsMain,
+  onLoop,
   extra,
 }: {
   x: number
@@ -1203,6 +1221,8 @@ function SelectionMenu({
   onPullFromBucket?: () => void
   onAnalyze: () => void
   onGoToAlbum?: () => void // one song, outside its album
+  onPlayAsMain?: () => void // one song: play it as the main queue (Alt+click)
+  onLoop?: () => void // several songs: play just them, over and over
   extra?: { label: string; onClick: () => void }[]
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -1238,6 +1258,16 @@ function SelectionMenu({
       className="glass fixed z-50 min-w-40 rounded-lg p-1 animate-[fade-in_100ms_ease-out]"
       style={{ ...pos, ['--accent' as string]: accent }}
     >
+      {onPlayAsMain && (
+        <button role="menuitem" className={`${item} flex items-center justify-between gap-4`} onClick={() => (onPlayAsMain(), onClose())}>
+          Play as main <span className="text-xs text-white/40">Alt+click</span>
+        </button>
+      )}
+      {onLoop && (
+        <button role="menuitem" className={item} onClick={() => (onLoop(), onClose())}>
+          Repeat these {count}
+        </button>
+      )}
       <button
         role="menuitem"
         aria-haspopup="menu"

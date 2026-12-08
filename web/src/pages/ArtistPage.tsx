@@ -3,6 +3,8 @@ import { useNavigate, useParams } from 'react-router'
 import { AuthError, describeError, logout } from '../auth'
 import AlbumCard from '../components/AlbumCard'
 import BackButton from '../components/BackButton'
+import { setArtistSaved, useSavedArtists } from '../lib/savedArtists'
+import { toast } from '../lib/toast'
 import { useDataVersion } from '../lib/useDataVersion'
 import { useSearch } from '../search'
 import { getArtist, getArtistImages, getArtistReleases, type AlbumSummary, type ArtistDetails, type ReleaseKind } from '../spotify'
@@ -106,7 +108,10 @@ export default function ArtistPage() {
       <header className="relative h-svh min-h-96">
         <div className="absolute inset-x-0 bottom-0 mx-auto max-w-6xl px-4 sm:px-8 pb-12">
           {artist ? (
-            <h1 className="text-5xl sm:text-7xl font-bold tracking-tight drop-shadow-lg">{artist.name}</h1>
+            <div className="flex items-end gap-4">
+              <h1 className="text-5xl sm:text-7xl font-bold tracking-tight drop-shadow-lg">{artist.name}</h1>
+              <SaveArtistButton artist={{ id: artist.id, name: artist.name, image: artist.images[0]?.url }} />
+            </div>
           ) : (
             <div className="h-14 w-1/2 animate-pulse rounded bg-white/10" />
           )}
@@ -232,5 +237,27 @@ function AlbumGrid({ children }: { children: React.ReactNode }) {
     <div className="grid grid-cols-2 gap-x-10 gap-y-12 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 lg:gap-x-14 lg:gap-y-14">
       {children}
     </div>
+  )
+}
+
+// The bookmark beside the name: the artist on your Saved page (S), or not.
+function SaveArtistButton({ artist }: { artist: { id: string; name: string; image?: string } }) {
+  const saved = useSavedArtists().some((a) => a.id === artist.id)
+  const label = saved ? 'Remove from your saved artists' : 'Save this artist'
+  return (
+    <button
+      onClick={() => {
+        setArtistSaved(artist, !saved)
+        toast(saved ? `Removed ${artist.name} from your artists` : `Saved ${artist.name} to your artists`)
+      }}
+      title={label}
+      aria-label={label}
+      aria-pressed={saved}
+      className={`mb-2 grid size-11 shrink-0 place-items-center rounded-full drop-shadow-lg transition hover:bg-white/10 sm:mb-4 ${saved ? 'text-white' : 'text-white/60 hover:text-white'}`}
+    >
+      <svg viewBox="0 0 24 24" className="size-6" fill={saved ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+        <path d="M6 3.5h12a.5.5 0 0 1 .5.5v16.5l-6.5-4.5-6.5 4.5V4a.5.5 0 0 1 .5-.5z" />
+      </svg>
+    </button>
   )
 }
