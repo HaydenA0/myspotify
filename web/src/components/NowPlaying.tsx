@@ -164,7 +164,8 @@ export default function NowPlaying() {
     <>
       {full && <FullPlayer closing={closing} onClose={closeFull} />}
       {epic && <EpicMode onClose={closeEpic} />}
-      <BackToMain aboveBar={barShown} accent={accent} />
+      {/* Not over the full player or epic mode: only on the pages. */}
+      {!full && !epic && <BackToMain besideBar={barShown} accent={accent} />}
       {barShown && (
         <button
           onClick={() => setFull(true)}

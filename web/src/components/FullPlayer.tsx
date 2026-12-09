@@ -15,7 +15,6 @@ import ArtistLink from './ArtistLink'
 import CinemaBackdrop from './CinemaBackdrop'
 import CrossfadeImage from './CrossfadeImage'
 import { HoldForAbout, LineNote } from './Genius'
-import BackToMain from './BackToMain'
 import LoopTag from './LoopTag'
 
 // The full-screen player: the cover, song and where it's playing from on the
@@ -147,7 +146,6 @@ export default function FullPlayer({ onClose, closing }: { onClose: () => void; 
               ))}
             </p>
             <PlayingFrom context={now.context} uri={now.track?.uri} />
-            <BackToMain inline />
           </div>
 
           <SeekBar now={now} />
