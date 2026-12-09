@@ -83,6 +83,22 @@ impl SoloistLink {
         }
     }
 
+    /// Soloist's latest playback_state, if the link has one.
+    pub async fn current_state(&self) -> Option<Value> {
+        self.state.read().await.clone()
+    }
+
+    /// Sends Soloist a command (as the window does); false when it isn't up.
+    pub async fn send(&self, body: Value) -> bool {
+        let Some(tx) = self.commands.lock().await.clone() else { return false };
+        tx.send(body).await.is_ok()
+    }
+
+    /// ("link", {connected}) and ("state", playback_state) as they happen.
+    pub fn subscribe(&self) -> broadcast::Receiver<(&'static str, String)> {
+        self.updates.subscribe()
+    }
+
     async fn is_active(&self) -> bool {
         self.state.read().await.as_ref().is_some_and(|s| s["is_active"] == true)
     }

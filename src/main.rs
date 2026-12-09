@@ -7,6 +7,7 @@ mod genius;
 mod lyrics;
 mod musicbrainz;
 mod playback;
+mod mpris;
 mod soloist;
 mod soloist_link;
 mod window;
@@ -81,7 +82,11 @@ async fn main() {
             "/api/soloist/command",
             axum::routing::post(soloist_link::command_handler),
         )
-        .with_state(soloist_link::SoloistLink::new(soloist_service));
+        .with_state({
+            let link = soloist_link::SoloistLink::new(soloist_service);
+            mpris::start(std::sync::Arc::clone(&link));
+            link
+        });
     let lyrics = Router::new()
         .route("/api/lyrics", get(lyrics::handler))
         .with_state(lyrics::LyricsService::new(http.clone()));
