@@ -9,6 +9,8 @@ import { useDataVersion } from '../lib/useDataVersion'
 import { useSearch } from '../search'
 import { getArtist, getArtistImages, getArtistReleases, type AlbumSummary, type ArtistDetails, type ReleaseKind } from '../spotify'
 
+const KINDS: Record<ReleaseKind, string> = { album: 'Albums', single: 'Singles', ep: 'EPs' }
+
 export default function ArtistPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -120,7 +122,7 @@ export default function ArtistPage() {
 
       <main className="mx-auto max-w-6xl px-4 sm:px-8 pt-6 pb-14">
         <div className="mb-8 flex justify-end gap-2">
-          {(['album', 'ep'] as const).map((k) => (
+          {(Object.keys(KINDS) as ReleaseKind[]).map((k) => (
             <button
               key={k}
               onClick={() => {
@@ -132,7 +134,7 @@ export default function ArtistPage() {
                 kind === k ? 'bg-white text-black' : 'bg-white/10 text-white hover:bg-white/20'
               }`}
             >
-              {k === 'album' ? 'Albums' : 'EPs'}
+              {KINDS[k]}
             </button>
           ))}
         </div>
@@ -150,7 +152,7 @@ export default function ArtistPage() {
             ))}
           </AlbumGrid>
         ) : albums.length === 0 ? (
-          <p className="text-white/50">{kind === 'album' ? 'No albums yet.' : 'No EPs yet.'}</p>
+          <p className="text-white/50">No {kind === 'ep' ? 'EPs' : KINDS[kind].toLowerCase()} yet.</p>
         ) : shownAlbums!.length === 0 ? (
           <p className="text-white/50">No matches.</p>
         ) : (

@@ -318,7 +318,7 @@ export type AlbumSummary = {
   total_tracks: number
 }
 
-export type ReleaseKind = 'album' | 'ep'
+export type ReleaseKind = 'album' | 'single' | 'ep'
 
 export function getArtist(artistId: string) {
   return spotifyApi<ArtistDetails>(`/artists/${artistId}`)
@@ -328,8 +328,8 @@ export function getArtist(artistId: string) {
 // labels a single-type release with 4-6 tracks an EP (1-3 is a single).
 function releaseKind(a: AlbumSummary): ReleaseKind | null {
   if (a.album_type === 'album') return 'album'
-  if (a.album_type === 'single' && a.total_tracks >= 4) return 'ep'
-  return null // singles; not shown for now
+  if (a.album_type === 'single') return a.total_tracks >= 4 ? 'ep' : 'single'
+  return null
 }
 
 // Spotify keeps refusing the artist-albums endpoint (429) for this
@@ -367,8 +367,8 @@ async function searchArtistAlbums(artistId: string, group: 'album' | 'single') {
   return [...found.values()]
 }
 
-// An artist's albums or EPs, newest first. Fetched separately so the singles
-// (needed to find EPs, often the bulk of a discography) load only on demand.
+// An artist's albums, singles or EPs, newest first. Fetched separately so the
+// singles (often the bulk of a discography) load only on demand.
 export async function getArtistReleases(artistId: string, kind: ReleaseKind) {
   const releases = await getArtistAlbumGroup(artistId, kind === 'album' ? 'album' : 'single')
   return releases
